@@ -1,0 +1,8 @@
+.pio/
+secrets.h
+preview/build/
+.vscode/*
+!.vscode/tasks.json
+!.vscode/extensions.json
+*.bin
+*.elf

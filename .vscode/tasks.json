@@ -1,0 +1,3 @@
+{"version":"2.0.0","tasks":[
+  {"label":"Radio: Preview LCD","type":"process","command":"python","args":["preview/render.py"],"options":{"cwd":"${workspaceFolder}"},"problemMatcher":[]}
+]}

@@ -1,0 +1,28 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Radio v1.0 · LCD preview</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#131517;color:#e6e9eb;font:14px system-ui,sans-serif}main{max-width:620px;margin:auto;padding:24px 16px}h1{font-size:21px;margin:0}small{color:#9ca9b2;letter-spacing:1px}header,section{display:flex;align-items:center;justify-content:space-between;gap:8px}nav{position:sticky;top:0;background:#131517;padding:15px 0;z-index:1}button{border-radius:7px;border:1px solid #393f44;color:#dae3e8;background:#24282d;font:13px system-ui;padding:8px 12px;cursor:pointer}button[aria-pressed=true]{background:#eff9f7;color:#101418}input{width:100%;accent-color:#e1eceb}label{display:flex;gap:10px;align-items:center;margin-top:15px}output{min-width:2ch}article{margin:8px 0 26px}section{margin-bottom:8px}.frame{padding:12px;border:1px solid #44494e;background:linear-gradient(145deg,#35393d,#1d2023);border-radius:11px;box-shadow:0 5px 15px #0005}canvas{display:block;width:100%;image-rendering:pixelated;border:6px solid #080a0b;border-radius:4px}p{line-height:1.5;color:#aab5be;font-size:12px}
+</style>
+<main><header><h1>Radio v1.0</h1><small>ST7920 · 128 × 64</small></header>
+<nav><button aria-pressed="true">White</button> <button>Amber</button> <button>Blue</button>
+<label>VOL <input id="vol" type="range" min="0" max="15" value="9"><output id="value">9</output></label></nav>
+<div id="players"></div><p>Sample inputs rendered by the firmware’s player code. These still frames show layout and volume alignment. They do not simulate reception, audio or animation timing.</p></main>
+<script>
+const frames=FRAME_DATA;
+const palettes=[['#090f12','#eff9f7'],['#170e04','#ffca5a'],['#092b9d','#e8f6ff']];
+const slider=document.querySelector('#vol'),themes=document.querySelectorAll('button');
+let theme=0;
+for(const [id,name] of ['FM radio','Internet radio','Bluetooth'].entries()){
+ document.querySelector('#players').insertAdjacentHTML('beforeend','<article><section><b>'+name+'</b><small>0'+(id+1)+' / PLAYER</small></section><div class="frame"><canvas width="128" height="64" aria-label="'+name+'"></canvas></div></article>')
+}
+function draw(){
+ const vol=Number(slider.value);document.querySelector('output').textContent=vol;
+ themes.forEach((b,i)=>b.setAttribute('aria-pressed',i===theme));
+ document.querySelectorAll('canvas').forEach((c,i)=>{
+ const ctx=c.getContext('2d'),bytes=frames[i*16+vol].match(/../g).map(a=>parseInt(a,16));
+ ctx.fillStyle=palettes[theme][0];ctx.fillRect(0,0,128,64);ctx.fillStyle=palettes[theme][1];
+ for(let n=0;n<8192;n++)if(bytes[n>>3]&(128>>(n&7)))ctx.fillRect(n%128,n>>7,1,1)
+ })
+}
+themes.forEach((b,i)=>b.onclick=()=>{theme=i;draw()});slider.oninput=draw;draw();
+</script></html>
