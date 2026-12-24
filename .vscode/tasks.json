@@ -1,3 +1,25 @@
-{"version":"2.0.0","tasks":[
-  {"label":"Radio: Preview LCD","type":"process","command":"python","args":["preview/render.py"],"options":{"cwd":"${workspaceFolder}"},"problemMatcher":[]}
-]}
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Radio: Install preview compiler",
+      "type": "process", "command": "python",
+      "args": ["-m", "pip", "install", "ziglang==0.13.0"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Radio: Live LCD",
+      "type": "process", "command": "python",
+      "args": ["preview/render.py", "--watch"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": []
+    },
+    {
+      "label": "Radio: Preview LCD",
+      "type": "process", "command": "python",
+      "args": ["preview/render.py"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": []
+    }
+  ]
+}

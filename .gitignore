@@ -6,3 +6,26 @@ preview/build/
 !.vscode/extensions.json
 *.bin
 *.elf
+
+.venv/
+
+# Local credentials
+.env
+.env.*
+!.env.example
+secrets.local.h
+credentials.json
+*.key
+*.pem
+
+# Temporary files and compiler output
+*.tmp
+*.bak
+*.swp
+*~
+__pycache__/
+*.pyc
+*.o
+*.wasm
+.zig-cache/
+zig-out/
