@@ -4,15 +4,16 @@ namespace lcd {
 // Shared 95px text area next to the record or Wi-Fi radio.
 // Keep the 5x7 font for all other screens. Bold 6x10 and compact 5x6
 // share its glyphs so neither requires another font table.
-inline void playerLine(Canvas c,const char* text,int y,unsigned ms,bool bold=false){
+inline void playerLine(Canvas c,const char* text,int y,unsigned ms,bool bold=false,
+                       unsigned msPerPixel=scroll::TitleMsPerPixel){
   const int left=33, advance=bold?7:6;
   int width=length(text)*advance;
-  bool scroll=width-1>128-left;
-  int period=width+18, step=scroll?(ms/100)%(period+15):0;
-  int start=left-(step>15?step-15:0);
+  bool moving=width-1>128-left;
+  int period=width-1+scroll::GapPixels;
+  int start=left-(moving?scroll::offset(ms,period,msPerPixel):0);
   static const unsigned char tall[]={0,0,1,2,3,3,4,5,6,6};
   static const unsigned char small[]={0,1,3,4,5,6};
-  for(int pass=0;pass<=(scroll?1:0);pass++){
+  for(int pass=0;pass<=(moving?1:0);pass++){
     int x=start+pass*period;
     for(const char* p=text;*p && x<128;p++,x+=advance){
       if(x+advance<=left)continue;

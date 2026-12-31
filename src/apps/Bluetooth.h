@@ -1,4 +1,6 @@
 #pragma once
+#include "BtEvents.h"
+#include "../core/AudioLevels.h"
 // ===================== VISUALIZER DATA =====================
 #define FFT_N 256
 #define BANDS 16
@@ -47,6 +49,7 @@ void configureBTEQ(uint32_t word, uint32_t rate) {
 // ESP32-A2DP raw reader runs before its volume control and I2S output.
 // Uses the decoded writable PCM buffer in place (legacy A2DP implementation).
 void btEQProcess(const uint8_t* data, uint32_t len) {
+  levels::btInput.observe(reinterpret_cast<const int16_t*>(data),len/2);
   uint32_t word = __atomic_load_n(&btEQWord, __ATOMIC_ACQUIRE);
   uint32_t rate = __atomic_load_n(&btEQRate, __ATOMIC_ACQUIRE);
   if (word != btAppliedWord || rate != btAppliedRate) configureBTEQ(word, rate);
@@ -70,6 +73,7 @@ void btEQProcess(const uint8_t* data, uint32_t len) {
 
 void a2dpStream(const uint8_t* data, uint32_t len) {
   const int16_t* s = (const int16_t*)data;
+  levels::btMusic.observe(s,len/2);
   uint32_t n = len / 4;
   for (uint32_t i = 0; i < n; i++) {
     vizPush((int16_t)(((int32_t)s[2 * i] + s[2 * i + 1]) / 2));
@@ -109,9 +113,29 @@ void fftRun(float* re, float* im, int n) {
   }
 }
 
+// Display only. The A2DP stream reader receives volume-attenuated PCM.
+// At VOL 5 the default volume curve attenuates by about 26 dB.
+namespace viz {
+constexpr float GainDbPerStep = 2.6f;
+constexpr float MaxBoostDb = 26.0f;
+constexpr float FloorDb = -56.0f;
+constexpr float FullHeightDb = -11.0f;
+constexpr float NoiseGateDb = -76.0f;
+constexpr float TrebleLiftDb = 5.0f;
+constexpr float DecayMs = 380.0f; // full height to zero
+static_assert(FullHeightDb>FloorDb && DecayMs>0, "Invalid visualizer settings");
+}
+
 void updateViz() {
+  static uint32_t previous=0;
+  uint32_t now=millis();
+  float decay=(now-previous)/viz::DecayMs;
+  previous=now;
+  float boost=fminf(viz::MaxBoostDb,(15-uiVol)*viz::GainDbPerStep);
   uint32_t pos = vizPos;
-  bool active = audioActive && !muted && (!btMode || a2dp_sink.is_connected());
+  static uint32_t previousPos=0,lastFrame=0;
+  if(pos!=previousPos){previousPos=pos;lastFrame=now;}
+  bool active = now-lastFrame<250 && audioActive && uiVol>0 && !muted && (!btMode || radioBT::view.linked);
 
   for (int i = 0; i < FFT_N; i++) {
     float s = active ? (float)vizBuf[(pos - FFT_N + i) & (FFT_N - 1)] : 0.0f;
@@ -130,7 +154,9 @@ void updateViz() {
       }
       float m = mx / (32768.0f * FFT_N / 4.0f);
       float db = 20.0f * log10f(m + 1e-9f);
-      float l = (db + 64.0f) / 52.0f + 0.015f * b;
+      float displayDb = db + boost + viz::TrebleLiftDb*b/(BANDS-1);
+      float l = db<=viz::NoiseGateDb ? 0.0f :
+                (displayDb-viz::FloorDb)/(viz::FullHeightDb-viz::FloorDb);
       lvl[b] = fminf(1.0f, fmaxf(0.0f, l));
     }
   } else {
@@ -139,33 +165,16 @@ void updateViz() {
 
   for (int b = 0; b < BANDS; b++) {
     if (lvl[b] > vizBars[b]) vizBars[b] = lvl[b];
-    else vizBars[b] = fmaxf(lvl[b], vizBars[b] - 0.07f);
+    else vizBars[b] = fmaxf(lvl[b], vizBars[b] - decay);
   }
 }
 
-
-void avrcMeta(uint8_t id, const uint8_t* text) {
-  char clean[64];
-  sanitizeAscii(clean, sizeof(clean), (const char*)text);
-  if (id == ESP_AVRC_MD_ATTR_TITLE) {
-    if (strncmp(btTitle, clean, sizeof(btTitle) - 1) != 0) { elapsedMs = 0; btDurMs = 0; btArtist[0] = 0; }
-    strlcpy(btTitle, clean, sizeof(btTitle));
-  }
-  else if (id == ESP_AVRC_MD_ATTR_ARTIST)       strlcpy(btArtist, clean, sizeof(btArtist));
-  else if (id == ESP_AVRC_MD_ATTR_PLAYING_TIME) btDurMs = strtoul(clean, NULL, 10);
-}
 
 void btVolumeChanged(int v) {
-  uiVol=constrain((v*15+63)/127,0,15);
-  if(muted && v>0) muted=false;
+  radioBT::remoteVolume=v;
 }
 
 bool v9SinkReady=false;
-
-#if USE_BT_PLAYPOS
-void btPlayPos(uint32_t posMs) { elapsedMs = posMs; }
-#endif
-
 
 void startBluetooth() {
   i2s_pin_config_t pins = {
@@ -175,14 +184,22 @@ void startBluetooth() {
     .data_out_num = I2S_DOUT,
     .data_in_num = I2S_PIN_NO_CHANGE
   };
+  if(radioBT::output.prepare())a2dp_sink.set_output(radioBT::output);
+  else Serial.println("Bluetooth cues unavailable: low heap");
+  radioBT::output.gain(btSounds,muted,uiVol);
   a2dp_sink.set_pin_config(pins);
   a2dp_sink.set_sample_rate_callback(btSampleRate);
   a2dp_sink.set_raw_stream_reader(btEQProcess);
   a2dp_sink.set_stream_reader(a2dpStream, true);
-  a2dp_sink.set_avrc_metadata_callback(avrcMeta);
+  a2dp_sink.set_on_audio_state_changed(radioBT::stream);
+  a2dp_sink.set_avrc_metadata_attribute_mask(ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST |
+                                             ESP_AVRC_MD_ATTR_PLAYING_TIME);
+  a2dp_sink.set_avrc_metadata_callback(radioBT::metadata);
+  a2dp_sink.set_avrc_rn_track_change_callback(radioBT::newTrack);
+  a2dp_sink.set_avrc_rn_playstatus_callback(radioBT::status);
   a2dp_sink.set_on_volumechange(btVolumeChanged);
 #if USE_BT_PLAYPOS
-  a2dp_sink.set_avrc_rn_play_pos_callback(btPlayPos, 1);
+  a2dp_sink.set_avrc_rn_play_pos_callback(radioBT::position, 1);
 #endif
   Serial.printf("Heap before Bluetooth: %u KB\n", (unsigned)(ESP.getFreeHeap() / 1024));
   a2dp_sink.start(BT_NAME);

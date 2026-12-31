@@ -14,10 +14,19 @@ inline void fmPlayer(Canvas c,const State& s){
     x+=14;
   }
   if(s.stereo)c.text("ST",x+3,14);
+  if(s.channelCount){
+    char label[8];
+    char* p=label;
+    if(s.preset)p=channelNumber(p,s.preset);
+    else {*p++='-';*p++='-';}
+    *p++='/';
+    *channelNumber(p,s.channelCount)=0;
+    c.right(label,14);
+  }
   c.text("MH~",x,23); // ~ selects the small z glyph
   c.right(*s.name?s.name:(s.stereo?"STEREO":"MONO"),23);
   const char* info=*s.radioText?s.radioText:(*s.name?"FM RADIO":fmLabel(s.frequency));
-  c.marquee(s.muted?"MUTED":info,1,35,128,1,s.ms);
+  c.marquee(s.muted?"MUTED":info,1,35,128,1,s.nameMs);
   c.spectrum(s); // Signal history, not a measurement of audio frequencies.
 }
 }

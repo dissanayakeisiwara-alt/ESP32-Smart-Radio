@@ -3,8 +3,9 @@ const char* nowPlayingText() {
   static char buf[170];
   char raw[170];
   if (btMode) {
-    if (!a2dp_sink.is_connected()) snprintf(raw, sizeof(raw), "Bluetooth: %s", BT_NAME);
-    else if (btTitle[0]) snprintf(raw, sizeof(raw), "%s%s%s", btArtist, btArtist[0] ? " - " : "", btTitle);
+    const auto& track=radioBT::view.track;
+    if (!radioBT::view.linked) snprintf(raw, sizeof(raw), "Bluetooth: %s", BT_NAME);
+    else if (track.title[0]) snprintf(raw, sizeof(raw), "%s%s%s", track.artist, track.artist[0] ? " - " : "", track.title);
     else strlcpy(raw, "Bluetooth connected", sizeof(raw));
   } else {
     if (!wifiOk) strlcpy(raw, "No WiFi", sizeof(raw));
@@ -76,23 +77,117 @@ void drawHome() {
   if(clockMode) { drawCentered(62,"AUDIO OFF"); return; }
   if (btMode && audioActive) drawMiniViz(0, 44, 128, 9);
 
-  if (btMode) drawMarqueeSlot(homeSlot, 0, 62, 128, nowPlayingText(), 60000UL, 35UL);
+  if (btMode) drawMarqueeSlot(homeSlot, 0, 62, 128, nowPlayingText());
   else { char name[32]; sanitizeAscii(name, sizeof(name), curStationName());
     while (u8g2.getStrWidth(name) > 126) name[strlen(name)-1] = 0;
     drawCentered(62, name); }
 }
 
 // ===================== LISTS & INFO =====================
-void drawHeader(const char* title) {
+void drawHeader(const char* title,const char* hint=nullptr) {
   u8g2.setFont(u8g2_font_profont10_mf);
   u8g2.drawStr(2, 9, title);
   struct tm t; char cb[16];
-  if (getNow(t)) { fmtClock(cb, sizeof(cb), t); u8g2.drawStr(126 - u8g2.getStrWidth(cb), 9, cb); }
+  if(hint)u8g2.drawStr(126-u8g2.getStrWidth(hint),9,hint);
+  else if (getNow(t)) { fmtClock(cb, sizeof(cb), t); u8g2.drawStr(126 - u8g2.getStrWidth(cb), 9, cb); }
   u8g2.drawHLine(0, 11, 128);
 }
 
-void drawList(const char* title, int count, int sel, void (*label)(int, char*, size_t)) {
-  drawHeader(title);
+bool stationsFromMenu=false;
+enum FmPage { FM_CONTEXT, FM_DELETE };
+FmPage fmPage=FM_CONTEXT;
+constexpr int FmActions=3;
+int pendingDeleteFrequency=0;
+int stationCount(){
+  return fmMode ? fmStations::count+(fmPage==FM_CONTEXT?FmActions:0) : NUM_STATIONS;
+}
+
+void openStations(bool fromMenu){
+  stationsFromMenu=fromMenu;
+  fmPage=FM_CONTEXT;
+  stSel=fmMode ? (fmStations::count ? FmActions+fmStations::nearest(fmFreq) : 0) : stationIdx;
+  screen=SCR_STATIONS;
+  if(fmMode && !fmStations::readable)dialogs::showError("Storage error");
+}
+
+void fmFrequencyText(char* buf,size_t size,int index,bool withName);
+void deleteConfirmed(){
+  const int i=fmStations::find(pendingDeleteFrequency);
+  if(i<0 || i!=stSel || !fmStations::removeAt(i)){
+    dialogs::showError("Delete failed");return;
+  }
+  stSel=min(i,max(0,int(fmStations::count)-1));
+  char text[16];
+  snprintf(text,sizeof(text),"%d.%d0 MHz",pendingDeleteFrequency/10,pendingDeleteFrequency%10);
+  dialogs::showSuccess("Station deleted",text);
+}
+
+void saveCurrentStation(){
+  if(!fmReady || fmTarget!=fmFreq){dialogs::showError("Save failed","FM unavailable");return;}
+  const char* result=fmStations::saveCurrent(fmFreq,psLearner.stable(millis()));
+  char text[20];
+  if(!strcmp(result,"Already saved")){
+    snprintf(text,sizeof(text),"Channel %d",fmStations::find(fmFreq)+1);
+    dialogs::showInfo(result,text);
+  }else if(!strcmp(result,"Saved")){
+    snprintf(text,sizeof(text),"%d.%d0 MHz",fmFreq/10,fmFreq%10);
+    dialogs::showSuccess("Station saved",text);
+  }else if(!strcmp(result,"Station list full"))dialogs::showInfo(result);
+  else dialogs::showError("Save failed");
+}
+
+void selectStation(){
+  if(stSel<0 || stSel>=stationCount())return;
+  if(!fmMode){
+    if(customActive || radioPaused || stSel!=stationIdx)playStation(stSel);
+    screen=SCR_PLAYER;
+    return;
+  }
+  if(fmPage==FM_DELETE){
+    char label[24];
+    fmFrequencyText(label,sizeof(label),stSel,false);
+    pendingDeleteFrequency=fmStations::entries[stSel].frequency;
+    dialogs::showConfirm("Delete station?",label,fmStations::entries[stSel].name,deleteConfirmed);
+    return;
+  }
+  if(stSel==0){
+    dialogs::showConfirm("Start auto scan?","Replace scanned list","Keep manual stations",
+                         [](){fmScan::begin();});
+    return;
+  }
+  if(stSel==1){saveCurrentStation();return;}
+  if(stSel==2){
+    fmPage=FM_DELETE;
+    stSel=fmStations::nearest(fmFreq);
+    return;
+  }
+  fmTarget=fmStations::entries[stSel-FmActions].frequency;
+  screen=SCR_PLAYER;
+}
+
+// Section headings occupy a display row, never a selection index.
+void drawSectionHeading(const char* text,int y){
+  int width=u8g2.getStrWidth(text), x=(128-width)/2;
+  u8g2.drawStr(x,y+9,text);
+  if(x>6){
+    u8g2.drawHLine(2,y+5,x-5);
+    u8g2.drawHLine(128-x+3,y+5,x-5);
+  }
+}
+
+void fmFrequencyText(char* buf,size_t size,int index,bool withName){
+  const auto& e=fmStations::entries[index];
+  snprintf(buf,size,"%d. %d.%d0 MHz%s%s",index+1,e.frequency/10,e.frequency%10,
+           withName && *e.name?" ":"",withName?e.name:"");
+}
+
+void drawList(const char* title, int count, int sel, void (*label)(int, char*, size_t),
+              int sectionAt=-1,const char* section=nullptr,int stationStart=0) {
+  if(section && sectionAt>=0 && sectionAt<count){
+    if(sel>=sectionAt)++sel;
+    ++count;
+  }else sectionAt=-1;
+  drawHeader(title,screen==SCR_STATIONS && fmMode && fmPage==FM_DELETE?"MENU Back":nullptr);
   const int rows = 4;
   int top = constrain(sel - 1, 0, max(0, count - rows));
   char buf[40];
@@ -100,11 +195,13 @@ void drawList(const char* title, int count, int sel, void (*label)(int, char*, s
     int idx = top + r;
     if (idx >= count) break;
     int y = 14 + r * 12;
-    label(idx, buf, sizeof(buf));
+    if(idx==sectionAt){drawSectionHeading(section,y);continue;}
+    int item=idx-(sectionAt>=0 && idx>sectionAt);
+    label(item, buf, sizeof(buf));
     if (idx == sel) { u8g2.drawBox(0, y, 124, 11); u8g2.setDrawColor(0); }
-    if (screen == SCR_STATIONS) {
+    if (screen == SCR_STATIONS && item>=stationStart) {
       while (u8g2.getStrWidth(buf) > 108) buf[strlen(buf)-1] = 0;
-      if (!customActive && idx == stationIdx)
+      if (fmMode ? fmStations::entries[item-stationStart].frequency==fmFreq : !customActive && item==stationIdx)
         u8g2.drawTriangle(114, y+2, 114, y+8, 120, y+5);
     }
     u8g2.drawStr(3, y + 9, buf);
@@ -149,19 +246,24 @@ void menuLabel(int idx, char* buf, size_t n) {
 }
 
 void stationLabel(int idx, char* buf, size_t n) {
-  strlcpy(buf, stations[idx].name, n);
+  if(!fmMode){strlcpy(buf,stations[idx].name,n);return;}
+  if(fmPage==FM_CONTEXT){
+    static const char* const actions[]={"Auto Scan","Save Current","Delete Station"};
+    if(idx<FmActions){strlcpy(buf,actions[idx],n);return;}
+    idx-=FmActions;
+  }
+  fmFrequencyText(buf,n,idx,true);
 }
 
-#define SETTINGS_ROWS 6
+#define SETTINGS_ROWS 7
 void settingLabel(int idx, char* buf, size_t n) {
-  bool e = editing && idx == setSel;
-  const char* l = e ? "<" : ""; const char* r = e ? ">" : "";
   switch (idx) {
-    case 0: snprintf(buf, n, "Backlight %s%d%s", l, setBright, r); break;
-    case 1: snprintf(buf, n, "Dim level %s%d%s", l, setDim, r); break;
-    case 2: snprintf(buf, n, "Standby %s%s%s", l, STANDBY_NAMES[setStandbyIdx], r); break;
-    case 3: snprintf(buf, n, "Clock %s%s%s", l, set24h ? "24 h" : "12 h", r); break;
+    case 0: snprintf(buf, n, "Backlight %d", setBright); break;
+    case 1: snprintf(buf, n, "Dim level %d", setDim); break;
+    case 2: snprintf(buf, n, "Standby %s", STANDBY_NAMES[setStandbyIdx]); break;
+    case 3: snprintf(buf, n, "Clock %s", set24h ? "24 h" : "12 h"); break;
     case 4: strlcpy(buf,"Set date / time",n);break;
+    case 5: snprintf(buf,n,"Bluetooth sounds %s",btSounds?"On":"Off");break;
     default: strlcpy(buf, "< Back", n); break;
   }
 }
@@ -173,10 +275,10 @@ void drawInfo() {
   u8g2.drawStr(2, 21, b);
   if(fmMode) snprintf(b,sizeof(b),"%.1f MHz  RSSI %d",fmFreq/10.0,fmRSSI);
   else if (btMode) snprintf(b, sizeof(b), "Name: %s", BT_NAME);
-  else if (wifiOk) snprintf(b, sizeof(b), "IP %s", WiFi.localIP().toString().c_str());
+  else if (wifiOk) snprintf(b, sizeof(b), "IP %s", (netRadio::worker ? IPAddress(netRadio::cachedIP) : WiFi.localIP()).toString().c_str());
   else snprintf(b, sizeof(b), "WiFi: not connected");
   u8g2.drawStr(2, 31, b);
-  if (!btMode && wifiOk) snprintf(b, sizeof(b), "Signal %d dBm", WiFi.RSSI());
+  if (!btMode && wifiOk) snprintf(b, sizeof(b), "Signal %d dBm", netRadio::worker ? netRadio::cachedRSSI : WiFi.RSSI());
   else snprintf(b, sizeof(b), "Time: %s", hasCalendarDate() ? "valid" : "offline");
   u8g2.drawStr(2, 41, b);
   snprintf(b, sizeof(b), "Heap %u KB", (unsigned)(ESP.getFreeHeap() / 1024));
@@ -204,22 +306,7 @@ void drawWifiHelp() {
   drawCentered(46,"192.168.4.1");
   drawCentered(60,"Press to return");
 }
-void drawWifiReset() {
-  drawHeader("Reset WiFi?");
-  drawCentered(25,"Forget saved network");
-  drawCentered(37,"and open setup?");
-  drawCentered(49,"Press: confirm");
-  drawCentered(61,"Hold: cancel");
-}
-void drawTimeEdit(){
-  drawHeader("Set date / time");
-  char b[32];
-  const char* names[]={"Year","Month","Day","Hour (24h)","Minute","Save"};
-  snprintf(b,sizeof(b),"%04d-%02d-%02d",editYear,editMonth,editDay);drawCentered(25,b);
-  snprintf(b,sizeof(b),"%02d:%02d",editHour,editMinute);drawCentered(38,b);
-  drawCentered(50,names[timeField]);
-  drawCentered(62,timeField==5?"Press to save":"Turn / press next");
-}
+#include "Settings.h"
 void render() {
   u8g2.clearBuffer();
   switch (screen) {
@@ -230,15 +317,24 @@ void render() {
       drawMainMenu(n);
       break;
     }
-    case SCR_STATIONS: drawList("Stations", NUM_STATIONS, stSel, stationLabel); break;
-    case SCR_TIME: drawTimeEdit();break;
+    case SCR_STATIONS:
+      if(!fmMode)drawList("Stations",NUM_STATIONS,stSel,stationLabel);
+      else if(fmPage==FM_DELETE){
+        drawList("Delete Station",stationCount(),stSel,stationLabel);
+        if(!fmStations::count){drawCentered(32,"No saved stations");drawCentered(47,"MENU Back");}
+      }else drawList("FM STATIONS",stationCount(),stSel,stationLabel,
+                     FmActions,"Saved Stations",FmActions);
+      break;
+
     case SCR_SETTINGS: drawList("Settings", SETTINGS_ROWS, setSel, settingLabel); break;
     case SCR_INFO:     drawInfo(); break;
     case SCR_EQ: drawEQ(); break;
     case SCR_WIFI_SETTINGS: drawList("WiFi settings",4,wifiSel,wifiLabel); break;
     case SCR_WIFI_HELP: drawWifiHelp(); break;
-    case SCR_WIFI_RESET: drawWifiReset(); break;
+
   }
+  if(btMode)radioBT::overlay();
+  dialogs::render();
   // Avoid SPI transfers when the radio screen has not changed.
   static uint8_t previous[1024];
   static bool valid = false;
@@ -251,7 +347,7 @@ void render() {
 
 // ===================== UI LOGIC =====================
 void enterStandby(bool toHome) {
-  editing = false;
+
   if (toHome) screen = SCR_HOME;
   dimmed = true;
   setBacklight(setDim);
@@ -263,13 +359,26 @@ void wake() {
 }
 
 void handleRotate(int d) {
+  if(dialogs::state.active()){
+    if(dialogs::turn)dialogs::turn(d);
+    else dialogs::state.rotate(d);
+    return;
+  }
+  if(fmScan::active())return;
   switch (screen) {
-    case SCR_TIME: rotateTime(d);break;
     case SCR_HOME:
     case SCR_PLAYER:
       if(clockMode)break;
       if(fmMode)fmStep(d);
-      else if(btMode){if(d>0)nextItem();else prevItem();}
+      else if(btMode){
+        static uint32_t lastSkip=0;
+        static bool sent=false;
+        const uint32_t now=millis();
+        if(d && radioBT::view.linked && (!sent || now-lastSkip>=350)){
+          sent=true; lastSkip=now;
+          if(d>0)nextItem();else prevItem();
+        }
+      }
       else playStation(stationIdx+d);
       break;
     case SCR_MENU: {
@@ -281,23 +390,17 @@ void handleRotate(int d) {
       eqSel=constrain(eqSel+d,0,eqRows()-1);
       break;
     case SCR_WIFI_SETTINGS: wifiSel=constrain(wifiSel+d,0,3); break;
-    case SCR_STATIONS: stSel = constrain(stSel + d, 0, NUM_STATIONS - 1); break;
-    case SCR_SETTINGS:
-      if (!editing) { setSel = constrain(setSel + d, 0, SETTINGS_ROWS - 1); break; }
-      switch (setSel) {
-        case 0: setBright = constrain((int)setBright + d, 1, 10); setBacklight(setBright); break;
-        case 1: setDim = constrain((int)setDim + d, 0, 10); break;
-        case 2: setStandbyIdx = constrain((int)setStandbyIdx + d, 0, 4); break;
-        case 3: set24h = !set24h; break;
-      }
+    case SCR_STATIONS:
+      if(stationCount())stSel=constrain(stSel+d,0,stationCount()-1);
       break;
+    case SCR_SETTINGS:
+      setSel=constrain(setSel+d,0,SETTINGS_ROWS-1);break;
     default: break;
   }
 }
 
 void onSelect() {
   switch (screen) {
-    case SCR_TIME: if(timeField<5)++timeField;else saveTimeEdit();break;
     case SCR_HOME:
     case SCR_PLAYER: menuSel = 0; screen = SCR_MENU; break;
     case SCR_MENU: {
@@ -307,15 +410,14 @@ void onSelect() {
         case M_FM: selectSource(2);break;
         case M_WIFI_RADIO:
           if (!clockMode && !fmMode && !btMode) {
-            stSel = stationIdx;
-            screen = SCR_STATIONS;
+            openStations(true);
           } else {
             setModeTarget(false);
           }
           break;
         case M_BT_MODE:    setModeTarget(true); break;
-        case M_EQ: eqSel=activeEQ()<0 ? EQ_COUNT+1 : activeEQ(); editing=false; screen=SCR_EQ; break;
-        case M_SETTINGS:   setSel = 0; editing = false; screen = SCR_SETTINGS; break;
+        case M_EQ: eqSel=activeEQ()<0 ? EQ_COUNT+1 : activeEQ(); screen=SCR_EQ; break;
+        case M_SETTINGS:   setSel = 0; screen = SCR_SETTINGS; break;
         case M_STANDBY:    enterStandby(true); break;
         case M_CLOCK: if(!clockMode) rebootSpecial(true); else screen=SCR_HOME; break;
         case M_SETUP: wifiSel=0; screen=SCR_WIFI_SETTINGS; break;
@@ -323,69 +425,77 @@ void onSelect() {
       }
       break;
     }
-    case SCR_STATIONS: playStation(stSel);screen=SCR_PLAYER;break;
+    case SCR_STATIONS: selectStation();break;
     case SCR_SETTINGS:
-      if (setSel == SETTINGS_ROWS - 1) { screen = SCR_MENU; saveSettings(); }
-      else if(setSel==4){editing=false;beginTimeEdit();}
-      else { editing = !editing; if (!editing) saveSettings(); }
+      if(setSel==SETTINGS_ROWS-1)screen=SCR_MENU;
+      else settings::begin(setSel);
       break;
     case SCR_EQ:
       if(eqSel==EQ_COUNT) screen=SCR_MENU;
-      else if(eqSel<EQ_COUNT) { presetEQ(eqSel); Serial.println(activeEQName()); }
+      else if(eqSel<EQ_COUNT) settings::begin(settings::Preset);
       break;
     case SCR_WIFI_SETTINGS:
 
       if(wifiSel==0) rebootSpecial(clockMode,true);
       else if(wifiSel==1) screen=SCR_WIFI_HELP;
-      else if(wifiSel==2) screen=SCR_WIFI_RESET;
+      else if(wifiSel==2) dialogs::showConfirm("Reset WiFi?","Forget saved network","and open setup?",settings::resetWifi);
       else screen=SCR_MENU;
       break;
     case SCR_WIFI_HELP: screen=SCR_WIFI_SETTINGS; break;
-    case SCR_WIFI_RESET:
-      prefs.putBool("usePhone",false); prefs.putString("ssid", ""); prefs.putString("pass", "");
-      WiFi.mode(WIFI_STA); WiFi.disconnect(true,true);
-      rebootSpecial(clockMode,true); break;
     case SCR_INFO: screen = SCR_MENU; break;
   }
 }
 
 void onBack() {
   switch (screen) {
-    case SCR_TIME: screen=SCR_SETTINGS;break;
     case SCR_PLAYER:   menuSel = 0; screen = SCR_MENU; break;
     case SCR_MENU:     screen = SCR_HOME; break;
-    case SCR_STATIONS: screen = SCR_MENU; break;
-    case SCR_SETTINGS:
-      if (editing) { editing = false; saveSettings(); }
-      else { screen = SCR_MENU; saveSettings(); }
+    case SCR_STATIONS:
+      if(fmMode && fmPage==FM_DELETE){fmPage=FM_CONTEXT;stSel=2;}
+      else screen=stationsFromMenu ? SCR_MENU : SCR_PLAYER;
       break;
-    case SCR_EQ: editing=false; screen=SCR_MENU; break;
+    case SCR_SETTINGS:
+      screen=SCR_MENU;break;
+    case SCR_EQ: screen=SCR_MENU; break;
     case SCR_WIFI_SETTINGS: screen=SCR_MENU; break;
-    case SCR_WIFI_HELP: case SCR_WIFI_RESET: screen=SCR_WIFI_SETTINGS; break;
+    case SCR_WIFI_HELP: screen=SCR_WIFI_SETTINGS; break;
     case SCR_INFO:     screen = SCR_MENU; break;
     default: break;
   }
 }
 
 void handleEvent(Ev e) {
-  if(screen==SCR_TIME && e==EV_ENC_LONG){screen=SCR_SETTINGS;return;}
+  if(dialogs::handle(e))return;
+  if(fmScan::active()){
+    if(e==EV_MENU || e==EV_MENU_LONG || e==EV_ENC_LONG)fmScan::cancel();
+    return;
+  }
+
   if (e == EV_MENU_LONG) { wake(); toggleClock(); return; }
-  if(clockMode && e==EV_ENC_LONG){editing=false;screen=SCR_HOME;return;}
+  if(clockMode && e==EV_ENC_LONG){screen=SCR_HOME;return;}
   if(dimmed){wake();screen=clockMode?SCR_HOME:SCR_PLAYER;return;}
   switch (e) {
     case EV_ENC_SHORT:
       onSelect();
       break;
     case EV_ENC_LONG:
-      if (!clockMode) { if (editing) saveSettings(); editing = false; screen = SCR_PLAYER; }
+      if(!clockMode && !btMode && screen==SCR_PLAYER){openStations(false);break;}
+      if(screen==SCR_STATIONS){screen=SCR_PLAYER;break;}
+      if (!clockMode)screen=SCR_PLAYER;
       break;
     case EV_MENU:
       if (screen == SCR_HOME || screen == SCR_PLAYER) { menuSel = 0; screen = SCR_MENU; }
       else if (screen == SCR_MENU) screen = clockMode ? SCR_HOME : SCR_PLAYER;
       else onBack();
       break;
-    case EV_PREV: prevItem(); break;
-    case EV_NEXT: nextItem(); break;
+    case EV_SEEK_UP: case EV_SEEK_DOWN:
+      if(fmMode && screen==SCR_PLAYER)fmSeek(e==EV_SEEK_UP);
+      break;
+    case EV_PREV: case EV_NEXT:
+      if(fmMode && screen==SCR_PLAYER)fmPreset(e==EV_NEXT);
+      else if(e==EV_NEXT)nextItem();
+      else prevItem();
+      break;
     case EV_PLAY: togglePlay(); break;
     case EV_PLAY_LONG: toggleMute(); break;
     default: break;

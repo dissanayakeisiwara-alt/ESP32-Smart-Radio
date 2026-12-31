@@ -1,5 +1,5 @@
 """Build the browser LCD from C++ and optionally watch it on localhost."""
-import base64, json, re, subprocess, sys, threading, time, webbrowser
+import ast, base64, json, re, subprocess, sys, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -8,10 +8,49 @@ ROOT = HERE.parent
 OUT = HERE / 'build'
 PAGE = HERE / 'LCD_v1.0.html'
 STATIONS = ROOT / 'src/apps/Stations.h'
+CONFIG = ROOT / 'src/Config.h'
 STATUS = dict(version=0, error='')
+
+def station_font():
+    """Decode the installed U8g2 ProFont 10 fixed cells for the WASM list."""
+    path = ROOT / '.pio/libdeps/radio/U8g2/src/clib/u8g2_fonts.c'
+    header = OUT / 'station_font.h'
+    if not path.exists():
+        print('Build firmware first for exact ProFont station previews.')
+        header.write_text('#define HAS_PROFONT 0\n')
+        return
+    source = path.read_text(encoding='latin1').split('const uint8_t u8g2_font_profont10_mf[', 1)[1]
+    literals = re.findall(r'^\s*(".*")', source.split('";', 1)[0]+'"', re.M)
+    data = b''.join(ast.literal_eval('b'+s) for s in literals)
+    pos, rows = 23, []
+    for ch in range(32, 127):
+        if data[pos] != ch:
+            raise ValueError('Unexpected ProFont glyph table')
+        bits = int.from_bytes(data[pos+2:pos+data[pos+1]], 'little')
+        pos += data[pos+1]
+        def take(n):
+            nonlocal bits
+            value = bits & ((1 << n)-1)
+            bits >>= n
+            return value
+        w, h, _, _, _ = [take(n) for n in data[4:9]]
+        if (w,h) != (5,10):
+            raise ValueError('Unexpected ProFont cell size')
+        pixels = []
+        while len(pixels)<50:
+            run = [0]*take(data[2]) + [1]*take(data[3])
+            if not run:
+                raise ValueError('Empty ProFont run')
+            pixels.extend(run)
+            while take(1):
+                pixels.extend(run)
+        rows.extend(sum(pixels[y+x]<<x for x in range(5)) for y in range(0,50,5))
+    header.write_text('#define HAS_PROFONT 1\nstatic const unsigned char fontRows[]={' +
+                      ','.join(map(str,rows)) + '};\n')
 
 def build():
     OUT.mkdir(exist_ok=True)
+    station_font()
     def zig(*args):
         subprocess.run([sys.executable, '-m', 'ziglang', *args], cwd=HERE, check=True)
     zig('c++', '-target', 'wasm32-freestanding', '-std=c++11', '-Oz', '-fno-exceptions',
@@ -24,6 +63,11 @@ def build():
     wasm = base64.b64encode((OUT / 'lcd.wasm').read_bytes()).decode()
     html = (HERE / 'template.html').read_text(encoding='utf8')
     html = html.replace('@@WASM@@', wasm).replace('@@NAMES@@', json.dumps(names).replace('<',r'\u003c'))
+    # Extract only the advertised name. Never embed the rest of Config.h.
+    name = re.search(r'^\s*#define\s+BT_NAME\s+("(?:[^"\\]|\\.)*")', CONFIG.read_text(encoding='utf8'), re.M)
+    if not name:
+        raise ValueError('Missing BT_NAME string in Config.h')
+    html = html.replace('@@BT_NAME@@', json.dumps(json.loads(name[1])).replace('<', r'\u003c'))
     temp = OUT / 'page.tmp'
     temp.write_text(html, encoding='utf8')
     temp.replace(PAGE)
@@ -31,7 +75,7 @@ def build():
     print('Built',PAGE,flush=True)
 
 def changed():
-    files = [HERE/'template.html', HERE/'desktop.cpp', STATIONS, *sorted((ROOT/'src/ui').glob('*.h'))]
+    files = [HERE/'template.html', HERE/'desktop.cpp', CONFIG, STATIONS, *sorted((ROOT/'src/ui').glob('*.h'))]
     return [(str(p),p.stat().st_mtime_ns if p.exists() else 0) for p in files]
 
 def watch():

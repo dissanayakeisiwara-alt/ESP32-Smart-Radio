@@ -21,18 +21,35 @@ main{max-width:1150px}.grid{grid-template-columns:minmax(0,2.1fr) minmax(270px,1
 <nav><div class="buttons" id="modes"><button>FM</button><button>Wi-Fi</button><button>Bluetooth</button></div>
 <div class="buttons" id="themes"><button class="tone" style="--sw:#fff">White</button><button class="tone" style="--sw:#ffbf48">Amber</button><button class="tone" style="--sw:#447cff">Blue</button></div></nav>
 <div class="buttons" id="scenes"><small>Wi-Fi test</small><button id="photo">Sooriyan · Buffering</button><button id="nometa">Live · No metadata</button><button id="hiru">Hiru · Track info</button><button id="qr">Wi-Fi setup QR</button></div>
+<div class="buttons"><small>Station browser</small><button id="netList">Internet stations</button><button id="fmList">FM saved</button><button id="emptyList">FM empty</button>
+<button id="scanPreview">Scanning</button><button id="deletePreview">Delete list</button><button id="confirmPreview">Confirm delete</button></div>
+<div class="buttons"><label>FM preview <select id="fmScene">
+<option value="">Choose a scene</option>
+<option value="saved">Saved frequency</option><option value="unsaved">Unsaved frequency</option>
+<option value="none">No presets</option><option value="context">FM context menu</option>
+<option value="heading">Saved Stations heading</option><option value="delete">Delete list</option>
+<option value="no">Delete ? No</option><option value="yes">Delete ? Yes</option>
+<option value="deleted">Station deleted</option><option value="added">Station saved</option>
+<option value="already">Already saved</option><option value="confirm">Confirm scan</option>
+<option value="progress">Scan progress</option><option value="complete">Scan complete</option>
+<option value="cancel">Scan cancelled</option><option value="miss">No stations found</option>
+<option value="empty">Empty delete list</option><option value="error">Storage error</option>
+</select></label></div>
  <div id="qrhelp" hidden>Scan while the ESP32 hotspot is active. Turn the dial to resize. <button id="enlarge">Toggle QR size</button></div>
  <div id="error" role="alert"></div>
 <div class="grid"><div>
 <section class="panel"><div class="line"><small id="now">Player</small><button id="freeze">Ⅱ Freeze</button></div>
 <div class="frame"><div class="glass"><canvas width="128" height="64" id="lcd" aria-label="Radio screen"></canvas></div></div>
 <div class="tools"><label><input id="grid" type="checkbox" checked> Pixel grid</label>
+<label>Dialog preview <select id="editor"><option value="">Choose</option>
+<option>Backlight</option><option>Dim level</option><option>Standby</option><option>Clock</option>
+<option>Set date / time</option><option>Sound Presets</option><option>Bluetooth sounds</option><option>Reset WiFi</option></select></label>
 <select id="zoom" aria-label="Pixel pitch"><option value="0">Fit · integer</option><option value="4">4×</option><option value="5">5×</option><option value="6">6×</option><option value="8">8×</option><option value="10">10×</option></select>
 <span id="size"></span><span id="coord">x – · y –</span><button id="export">PNG 128×64</button></div>
 <div class="controls"><div><div class="keys"><button id="prev">Prev</button><button id="play">Mute</button><button id="next">Next</button><button id="menu">Menu</button></div>
 <label class="volume"><small>VOL</small><input type="range" id="vol" min="0" max="15" value="9"><output id="level">9</output></label></div>
 <div class="encoder"><button id="minus" aria-label="Turn left">−</button><button id="dial" aria-label="Turn or press encoder" title="Drag vertically or scroll to turn. Click to select."></button><button id="plus" aria-label="Turn right">+</button></div></div></section>
-<p>Scroll or drag the dial to turn it. Press OK to select. <span class="key">← →</span> turn &nbsp; <span class="key">Enter</span> select &nbsp; <span class="key">M</span> menu &nbsp; <span class="key">Space</span> play / mute</p>
+<p>Scroll or drag the dial to turn it. Click to select. Hold for 800 ms to open or cancel the FM or Internet station list. <span class="key">← →</span> turn &nbsp; <span class="key">Enter</span> select &nbsp; <span class="key">M</span> menu &nbsp; <span class="key">Space</span> play / mute</p>
 </div><aside><h2>Simulated inputs</h2>
 <div id="fm"><label>FM station<select id="station"></select></label>
 <label>Fine tune · <span id="mhz"></span> MHz<input type="range" min="875" max="1080" id="freq"></label>
@@ -43,7 +60,12 @@ main{max-width:1150px}.grid{grid-template-columns:minmax(0,2.1fr) minmax(270px,1
 <label>Station<select id="stream"></select></label><label><input type="checkbox" id="online" checked>Wi-Fi connected</label>
 <label><input type="checkbox" id="wait">Buffering</label><label>Clock<input id="time" type="time" value="22:28"></label>
 <label><input type="checkbox" id="meta" checked>Track metadata</label></div>
-<div id="bt" hidden><label><input type="checkbox" id="paired" checked>Phone connected</label></div>
+<div id="bt" hidden><label><input type="checkbox" id="paired" checked>Phone connected</label>
+<label>Phone name<input id="peer" maxlength="63"></label>
+<label>Duration in seconds (0 for live)<input type="number" id="duration" value="240" min="0" max="4294967"></label>
+<label>Phone position in seconds<input type="number" id="position" min="0" max="4294967"></label>
+<label><input type="checkbox" id="estimate">Estimate elapsed time</label>
+<label><input type="checkbox" id="idle">Connected idle</label></div>
 <div id="track" hidden><label>Title<input id="title" type="text" maxlength="95"></label><label>Artist<input id="artist" type="text" maxlength="95"></label></div>
 <hr><button id="reset">Reset inputs</button><p id="hint"></p>
 </aside></div>
@@ -107,13 +129,89 @@ function tune(f){
 }
 function song(t){$('title').value=t[0];$('artist').value=t[1];ms=0}
 function setMode(i){
- mode=i;menu=0;paused=mute=false;ms=0;
+ linkNotice=null;popup=null;mode=i;menu=0;paused=mute=false;ms=0;
  ['fm','net','bt'].forEach((id,j)=>$(id).hidden=j!==i);$('track').hidden=!i;
  if(i===1){$('wait').checked=false;song(tracks[1])}if(i===2)song(tracks[track]);
- $('hint').textContent=['Turn in 0.1 MHz steps. Previous and Next seek the sample stations. Bars show signal history.','Animation runs during live playback with or without metadata. It stops when paused.','The desktop uses simulated bars. On the ESP32 they follow the Bluetooth audio.'][mode];
+ $('hint').textContent=['Turn in 0.1 MHz steps. Tap Prev/Next for presets. Hold 600 ms to seek. Bars show signal history.','Animation runs during live playback with or without metadata. It stops when paused.','The desktop uses simulated bars. On the ESP32 they follow the Bluetooth audio.'][mode];
  draw()
 }
-$('qr').onclick=()=>{menu=menu>=3?0:3;draw()};
+const sampleFM=()=>[...fm].sort((a,b)=>a[0]-b[0]);
+let savedFM=sampleFM(),fromMenu=false,popup=null;
+const Kind={confirm:1,success:2,info:3,error:4,progress:5};
+const mhz=f=>(f/10).toFixed(2)+' MHz';
+function show(kind,title,line='',detail='',action=null){
+ popup={kind,title,line,detail,action,yes:false,start:ms,percent:0}
+}
+function scanQuestion(){
+ show(Kind.confirm,'Start auto scan?','Replace scanned list','Keep manual stations',beginScan)
+}
+function deleteQuestion(){
+ const row=savedFM[sel];
+ if(!row)return;
+ show(Kind.confirm,'Delete station?',labelFM(row,sel),row[1],()=>{
+  savedFM.splice(sel,1);sel=Math.max(0,Math.min(sel,savedFM.length-1));
+  show(Kind.success,'Station deleted',mhz(row[0]))
+ })
+}
+function exitDialog(player=false){
+ const scanning=popup?.kind===Kind.progress;
+ popup=null;
+ if(player)menu=0;
+ if(scanning)show(Kind.info,'Scan cancelled');
+ draw()
+}
+const actions=['Auto Scan','Save Current','Delete Station'];
+const labelFM=(row,i)=>(i+1)+'. '+(row[0]/10).toFixed(2)+' MHz';
+function nearestFM(){
+ const freq=+$('freq').value;
+ return savedFM.reduce((best,row,i)=>Math.abs(row[0]-freq)<Math.abs(savedFM[best][0]-freq)?i:best,0)
+}
+function openList(viaMenu=false){
+ fromMenu=viaMenu;menu=5;popup=null;
+ sel=mode===1?+$('stream').value:savedFM.length?3+nearestFM():0;
+ draw()
+}
+function listScene(m,empty=false){
+ if(mode!==m)setMode(m);
+ if(!m)savedFM=empty?[]:sampleFM();
+ openList()
+}
+function beginScan(){
+ menu=5;freeze=false;sel=0;
+ show(Kind.progress,'Scanning FM','','MENU to cancel');draw()
+}
+function openDelete(){
+ menu=6;sel=nearestFM();draw()
+}
+$('netList').onclick=()=>listScene(1);
+$('fmList').onclick=()=>listScene(0);
+$('emptyList').onclick=()=>listScene(0,true);
+$('scanPreview').onclick=()=>{listScene(0);beginScan()};
+$('deletePreview').onclick=()=>{listScene(0);openDelete()};
+$('confirmPreview').onclick=()=>{listScene(0);openDelete();ok()};
+$('fmScene').onchange=()=>{
+ const scene=$('fmScene').value;if(!scene)return;
+ setMode(0);tune(scene==='unsaved'?990:1000);freeze=true;
+ savedFM=scene==='none'||scene==='empty'?[]:sampleFM();
+ if(!['saved','unsaved','none'].includes(scene))openList();
+ if(['delete','yes','no','deleted','empty'].includes(scene))openDelete();
+ if(scene==='yes'||scene==='no'){deleteQuestion();popup.yes=scene==='yes'}
+ if(scene==='heading')sel=2;
+ if(scene==='context')sel=0;
+ if(scene==='deleted'){deleteQuestion();popup.action()}
+ if(scene==='added'||scene==='already'||scene==='error')sel=1;
+ if(scene==='added')show(Kind.success,'Station saved',mhz(1000));
+ if(scene==='already')show(Kind.info,'Already saved','Channel '+(nearestFM()+1));
+ if(scene==='error')show(Kind.error,'Save failed');
+ if(['confirm','complete','cancel','miss'].includes(scene))sel=0;
+ if(scene==='confirm')scanQuestion();
+ if(scene==='progress'){beginScan();popup.start=ms-4750;freeze=true}
+ if(scene==='complete')show(Kind.success,'Scan complete',fm.length+' stations found');
+ if(scene==='cancel')show(Kind.info,'Scan cancelled');
+ if(scene==='miss')show(Kind.info,'No stations found');
+ draw()
+};
+$('qr').onclick=()=>{popup=null;menu=menu===3||menu===4?0:3;draw()};
 $('enlarge').onclick=()=>{menu=menu===4?3:4;draw()};
 
 function scene(which){
@@ -127,23 +225,60 @@ function scene(which){
 }
 $('photo').onclick=()=>scene(0);$('nometa').onclick=()=>scene(1);$('hiru').onclick=()=>scene(2);
 function reset(){
+ savedFM=sampleFM();fromMenu=false;popup=null;
  $('wait').checked=false;$('time').value='22:28';$('zoom').value=0;
+ $('idle').checked=$('estimate').checked=false;$('peer').value=$('position').value='';$('duration').value=240;
  $('vol').value=9;track=0;elapsed=102000;angle=0;freeze=false;theme=0;
  $('online').checked=$('paired').checked=$('meta').checked=true;$('stream').value=0;
  tune(1000);setMode(0)
 }
-function skip(d){
+function skip(d,seek=false){
+ if(popup)return;
  if(mode===1)$('wait').checked=false;
  if(mode===0){
-  const list=fm.map(x=>x[0]).sort((a,b)=>d*(a-b));
+  const list=(seek||menu||!savedFM.length?fm:savedFM).map(x=>x[0]).sort((a,b)=>d*(a-b));
   tune(list.find(f=>d*(f-Number($('freq').value))>0)??list[0])
  }else if(mode===1){
   $('stream').value=index(Number($('stream').value)+d,stations.length);ms=0;
  }else{track=index(track+d,tracks.length);song(tracks[track]);elapsed=0}
  paused=false;draw()
 }
+const saved=[8,1,2,0,[2026,1,1,12,0],0,1];
+const choices=[null,null,['Off','30 s','1 min','2 min','5 min'],['12 h','24 h'],null,
+ ['Flat','Bass Boost','Deep Bass','Rock','Pop','Jazz','Classical','Vocal','Electronic','Soft','Night'],['Off','On']];
+$('editor').onchange=()=>{
+ const i=$('editor').selectedIndex-1,label=$('editor').value;
+ $('editor').selectedIndex=0;
+ if(i<0)return;
+ if(i===7){show(Kind.confirm,'Reset WiFi?','Forget saved network','and open setup?');draw();return}
+ let v=structuredClone(saved[i]),field=0;
+ show(i<2?7:6,label,'','Press to save');
+ popup.edit=d=>{
+  if(i===4){
+   popup.title=['Year','Month','Day','Hour','Minute','Save'][field];
+   if(field<3)v[field]=limit(v[field]+d,[2024,1,1][field],[2099,12,31][field]);
+   if(field===3||field===4){const n=field===3?24:60;v[field]=(v[field]+d+n)%n}
+   v[2]=Math.min(v[2],new Date(v[0],v[1],0).getDate());
+   const pad=n=>String(n).padStart(2,'0'),h=v[3];
+   popup.line=v.slice(0,3).map(pad).join('-')+' '+pad(saved[3]?h:h%12||12)+':'+pad(v[4])+(saved[3]?'':h<12?' AM':' PM');
+   popup.detail=field<5?'Press for next':'Press to save'
+  }else{
+   v=limit(v+d,i===0?1:0,i<2?10:choices[i].length-1);
+   popup.line=i<2?String(v):choices[i][v];popup.percent=i<2?v*10:0
+  }
+ };
+ popup.save=()=>{if(i===4&&field<5){field++;popup.edit(0)}else{saved[i]=v;show(Kind.success,'Saved')}};
+ popup.edit(0);draw()
+};
 function turn(d){
- if(menu>=3){menu=menu===3?4:3;draw();return}
+ if(popup?.edit){popup.edit(d);draw();return}
+ if(popup){if(popup.kind===Kind.confirm)popup.yes=d>0;draw();return}
+ if(menu>=5){
+  const count=mode===1?stations.length:savedFM.length+(menu===5?3:0);
+  sel=limit(sel+d,0,Math.max(0,count-1));
+  draw();return
+ }
+ if(menu===3||menu===4){menu=menu===3?4:3;draw();return}
  angle+=d*15;
  if(menu===1)sel=limit(sel+d,0,5);
  else if(!menu){
@@ -152,14 +287,55 @@ function turn(d){
  }
  draw()
 }
-function toggleMenu(){menu=menu?0:1;sel=0;draw()}
+function toggleMenu(){
+ if(popup){exitDialog();return}
+ if(menu===6){menu=5;sel=2}
+ else if(menu===5 && fromMenu){menu=1;sel=2}
+ else {menu=menu?0:1;sel=0}
+ draw()
+}
 function ok(){
- if(menu===1 && sel>=1 && sel<=3)setMode(sel-1);
+ if(popup?.save){popup.save();draw();return}
+ if(popup){
+  if(popup.kind===Kind.progress)return;
+  const action=popup.yes?popup.action:null;popup=null;
+  if(action)action();
+  draw();return
+ }
+ if(menu===6)deleteQuestion();
+ else if(menu===5){
+  if(!mode){
+   if(sel===0){scanQuestion();draw();return}
+   if(sel===1){
+    const freq=+$('freq').value;
+    if(savedFM.some(row=>row[0]===freq))show(Kind.info,'Already saved','Channel '+(nearestFM()+1));
+    else{
+     savedFM.push([freq,fm.find(row=>row[0]===freq)?.[1]||'']);
+     savedFM.sort((a,b)=>a[0]-b[0]);show(Kind.success,'Station saved',mhz(freq))
+    }
+   }else if(sel===2){openDelete();return}
+   else{menu=0;const f=savedFM[sel-3][0];if(f!==+$('freq').value)tune(f)}
+  }else{
+   menu=0;
+   if(+$('stream').value!==sel||paused){
+    $('stream').value=sel;paused=false;$('wait').checked=false;ms=0
+   }
+  }
+ }else if(menu===1 && mode===1 && sel===2)openList(true);
+ else if(menu===1 && sel>=1 && sel<=3)setMode(sel-1);
  else if(menu===1 && sel===4)menu=2;
  else toggleMenu();
  draw()
 }
-function play(){if(mode===1&&$('wait').checked){$('wait').checked=false;freeze=false;draw();return}if(mode===0)mute=!mute;else paused=!paused;draw()}
+function play(){if(popup)return;if(mode===1&&$('wait').checked){$('wait').checked=false;freeze=false;draw();return}if(mode===0)mute=!mute;else paused=!paused;draw()}
+let linkNotice=null;
+$('paired').onchange=()=>{
+ const up=$('paired').checked;
+ linkNotice=menu||popup?null:{kind:3,title:up?'Connected':'Disconnected',line:$('peer').value,detail:'',up,start:performance.now()};
+ if(!up)$('peer').value='';
+ elapsed=0;paused=false;draw()
+};
+$('position').oninput=()=>{elapsed=1000*limit(+$('position').value,0,4294967)};
 function render(id,m,opt={}){
  const f=opt.freq??Number($('freq').value),i=fm.findIndex(x=>x[0]===f),j=Number($('stream').value);
  const online=opt.online??(!m||(m===1?$('online').checked:$('paired').checked));
@@ -167,31 +343,75 @@ function render(id,m,opt={}){
  const rds=opt.rds??$('rds').checked,signal=opt.signal??Number($('strength').value);
  const waiting=m===1&&!opt.demo&&$('wait').checked;
  const isPaused=opt.paused??paused;
- const playing=online&&!isPaused&&!waiting;
- const texts=[m===0?(rds&&i>=0?fm[i][1]:''):stations[j],
+ const idle=m===2&&!opt.demo&&$('idle').checked;
+ const playing=online&&!isPaused&&!waiting&&!idle;
+ const duration=idle?0:limit(+$('duration').value,0,4294967);
+ if(m===2&&!opt.demo&&duration)elapsed=Math.min(elapsed,duration*1000);
+ const texts=[m===0?(rds&&i>=0?fm[i][1]:''):m===2?(online?$('peer').value:@@BT_NAME@@):stations[j],
   (m===1&&!meta)?'':(opt.title??$('title').value),opt.artist??$('artist').value,rds?(opt.rt??$('rt').value):''];
- for(let k=0;k<4;k++){
+ if(idle)texts[1]=texts[2]='';
+ let total=stations.length,preset=j+1,selected=sel,screen=opt.demo?0:menu,frequency=f;
+ if(!m){
+  total=savedFM.length;
+  preset=savedFM.findIndex(row=>row[0]===f)+1;
+ }
+ if(screen>=5){
+   const context=!m && screen===5;
+   const rows=m?stations:savedFM.map((row,n)=>labelFM(row,n)+' '+row[1]);
+   if(context){
+    if(rows.length)rows.unshift('Saved Stations');
+    rows.unshift(...actions);
+    if(sel>=3)selected++
+   }
+   total=rows.length;
+   const top=limit(selected-1,0,Math.max(0,total-4));
+   if(!m){
+    const playing=savedFM.findIndex(row=>row[0]===f);
+    preset=playing<0?0:playing+1+(context?4:0)
+   }
+   for(let r=0;r<4;r++)texts[r]=(rows[top+r]||'').slice(0,21)
+  const [h,min]=$('time').value.split(':');
+  texts[4]=((+h+11)%12+1)+':'+min+(+h>=12?' PM':' AM');
+ }
+ if(!opt.demo && (menu||popup||mode!==2||performance.now()-linkNotice?.start>=2000))linkNotice=null;
+ if(linkNotice?.up)linkNotice.line=$('peer').value;
+ const modal=opt.demo?null:popup||linkNotice;
+ if(modal){texts[4]??='';texts.push(modal.title,modal.line,modal.detail)}
+ for(let k=0;k<texts.length;k++){
   let dst=new Uint8Array(api.memory.buffer,api.fieldPtr(k),128);dst.fill(0);
-  dst.set(new TextEncoder().encode(texts[k].replace(/[^ -~]/g,'').trim()).slice(0,127))
+  dst.set(new TextEncoder().encode((menu===5&&!opt.demo?texts[k]:texts[k].trim()).replace(/[^ -~]/g,'')).slice(0,127))
  }
  const data=new Uint8Array(api.memory.buffer,api.dataPtr(),16);
  for(let k=0;k<16;k++){
   let a=m===0?(signal?signal+.85*Math.sin(k*.82-ms/550)+.45*Math.cos(k*1.5-ms/380):0):playing?3+1.5*Math.sin(k*1.2+ms/380)+Math.cos(k*.76-ms/260):0;
-  data[k]=limit(Math.round(a*3),0,18);
+  data[k]=m===2 && +$('vol').value===0 ? 0 : limit(Math.round(a*3),0,18);
  }
- let flags=Number(stereo)+2*Number(online)+4*Number(playing)+8*Number(isPaused)+16*Number(m===0&&mute&&!opt.demo);
+ let flags=64*Number($('estimate').checked)+Number(stereo)+2*Number(online)+4*Number(playing)+8*Number(isPaused)+16*Number(m===0&&mute&&!opt.demo);
  const [hour,minute]=($('time').value||'22:28').split(':').map(Number);
- let p=api.paint(m,ms,+$('vol').value,signal,f,j+1,flags,Math.floor(elapsed/1000),opt.demo?0:menu,sel,hour,minute,stations.length);
+ let p=api.paint(m,ms,+$('vol').value,signal,frequency,preset,flags,idle?0:Math.floor(elapsed/1000),screen,selected,hour,minute,total,modal?.kind||0,modal?.yes?1:0,modal?.percent||0,duration);
  let pixels=new Uint8Array(api.memory.buffer,p,1024);
  paintPixels(id,pixels)
 }
 function draw(){
  if(!api)return;
+ if(popup){
+  const elapsed=ms-popup.start;
+  if(popup.kind===Kind.progress){
+   const cursor=limit(Math.floor(elapsed/45),0,205);
+   popup.percent=Math.floor(100*cursor/205);
+   popup.line=mhz(875+cursor)+'  '+fm.filter(row=>row[0]<=875+cursor).length+' found';
+   if(elapsed>=9500){
+    for(const row of fm)if(!savedFM.some(r=>r[0]===row[0]))savedFM.push(row);
+    savedFM.sort((a,b)=>a[0]-b[0]);show(Kind.success,'Scan complete',fm.length+' stations found')
+   }
+  }else if([Kind.success,Kind.info].includes(popup.kind)&&elapsed>=1200)popup=null;
+ }
  children('modes').forEach((b,i)=>b.setAttribute('aria-pressed',i===mode));
  children('themes').forEach((b,i)=>b.setAttribute('aria-pressed',i===theme));
  $('dial').style.setProperty('--angle',angle+'deg');
- $('qrhelp').hidden=menu<3;$('qr').textContent=menu>=3?'Back to player':'Wi-Fi setup QR';
- $('now').textContent=menu>=3?'Wi-Fi setup':menu===1?'Source menu':menu===2?'Clock':labels[mode];
+ const qrOpen=menu===3||menu===4;
+ $('qrhelp').hidden=!qrOpen;$('qr').textContent=qrOpen?'Back to player':'Wi-Fi setup QR';
+ $('now').textContent=popup?popup.title:menu===6?'Delete Station':menu===5?(mode?'Internet stations':'FM stations'):qrOpen?'Wi-Fi setup':menu===1?'Source menu':menu===2?'Clock':labels[mode];
  $('level').value=$('vol').value;$('play').textContent=!mode?(mute?'Unmute':'Mute'):(paused||(mode===1&&$('wait').checked)?'Play':'Pause');
  $('freeze').textContent=freeze?'▶ Animate':'Ⅱ Freeze';render('lcd',mode);
  if($('details').open){
@@ -204,20 +424,43 @@ function draw(){
 }
 children('modes').forEach((b,i)=>b.onclick=()=>{freeze=false;setMode(i)});
 children('themes').forEach((b,i)=>b.onclick=()=>{theme=i;draw()});
-$('prev').onclick=()=>skip(-1);$('next').onclick=()=>skip(1);$('play').onclick=play;$('menu').onclick=toggleMenu;
+for(const [id,d] of [['prev',-1],['next',1]]){
+ const button=$(id);let timer,held=false;
+ button.onpointerdown=e=>{
+  held=false;button.setPointerCapture(e.pointerId);
+  if(!mode && !menu && !popup)timer=setTimeout(()=>{held=true;skip(d,true)},600)
+ };
+ button.onpointerup=button.onpointercancel=()=>clearTimeout(timer);
+ button.onclick=()=>{if(!held)skip(d);held=false}
+}
+$('play').onclick=play;$('menu').onclick=toggleMenu;
 $('minus').onclick=()=>turn(-1);$('plus').onclick=()=>turn(1);
 $('freeze').onclick=()=>{freeze=!freeze;draw()};$('reset').onclick=reset;
 $('station').onchange=()=>{let row=fm[+$('station').value];tune(row?row[0]:900)};
 $('freq').oninput=()=>tune(+$('freq').value);$('details').ontoggle=draw;
-document.addEventListener('input',e=>{if(e.target.type!=='range')ms=0;if(e.target.id==='stream')$('wait').checked=false;draw()});
+document.addEventListener('input',e=>{if(!popup && e.target.type!=='range' && !['peer','position','estimate','duration'].includes(e.target.id))ms=0;if(e.target.id==='stream')$('wait').checked=false;draw()});
 const knob=$('dial');let drag=null,moved=false;
 knob.onwheel=e=>{e.preventDefault();turn(e.deltaY<0?1:-1)};
-knob.onpointerdown=e=>{moved=false;drag=e.clientY;knob.setPointerCapture(e.pointerId)};
-knob.onpointermove=e=>{if(drag===null)return;let d=Math.trunc((drag-e.clientY)/10);if(d){drag-=10*d;moved=true;turn(d)}};
-knob.onpointerup=knob.onpointercancel=()=>drag=null;knob.onclick=e=>{if(!moved||e.detail===0)ok();moved=false};
+let holdTimer;
+knob.onpointerdown=e=>{
+ moved=false;drag=e.clientY;knob.setPointerCapture(e.pointerId);
+ if(popup || (mode!==2 && (menu===0||menu===5||menu===6||menu===7))){
+  holdTimer=setTimeout(()=>{
+   moved=true;drag=null;
+   if(popup || menu>=5){exitDialog(true)}else if(!menu && mode!==2)openList()
+  },800)
+ }
+};
+knob.onpointermove=e=>{
+ if(drag===null)return;
+ const d=Math.trunc((drag-e.clientY)/10);
+ if(d){clearTimeout(holdTimer);drag-=10*d;moved=true;turn(d)}
+};
+knob.onpointerup=knob.onpointercancel=()=>{clearTimeout(holdTimer);drag=null};
+knob.onclick=e=>{if(!moved||e.detail===0)ok();moved=false};
 document.onkeydown=e=>{
  if(/INPUT|SELECT/.test(e.target.tagName))return;
- let fn={ArrowLeft:()=>turn(-1),ArrowRight:()=>turn(1),Enter:ok,m:toggleMenu,Escape:()=>{menu=0;draw()},' ':play}[e.key];
+ let fn={ArrowLeft:()=>turn(-1),ArrowRight:()=>turn(1),Enter:ok,m:toggleMenu,Escape:()=>{exitDialog(true)},' ':play}[e.key];
  if(fn){e.preventDefault();fn()}
 };
 async function start(){
@@ -227,15 +470,15 @@ async function start(){
  let last=performance.now();
  setInterval(()=>{
   const now=performance.now(),diff=Math.min(250,now-last);last=now;
-  if(!freeze&&!document.hidden){ms+=diff;if(mode===2&&$('paired').checked&&!paused)elapsed+=diff;draw()}
- },100);
+  if(!freeze&&!document.hidden){ms+=diff;if(mode===2&&$('paired').checked&&!paused&&!$('idle').checked)elapsed+=diff;draw()}
+ },33);
  if(live){
   let version=null;
   const saved=sessionStorage.getItem('radioInputs');
   if(saved){
    let s=JSON.parse(saved);setMode(s.mode);theme=s.theme;tune(s.f);
    for(let [id,v] of Object.entries(s.values))if($(id))$(id)[typeof v==='boolean'?'checked':'value']=v;
-   menu=s.menu;sel=s.sel;freeze=!!s.freeze;paused=!!s.paused;ms=s.ms||0;draw()
+   savedFM=s.savedFM||sampleFM();fromMenu=!!s.fromMenu;menu=s.menu;sel=s.sel;freeze=!!s.freeze;paused=!!s.paused;ms=s.ms||0;draw()
   }
   setInterval(async()=>{
    try{
@@ -243,7 +486,7 @@ async function start(){
     $('status').textContent=st.error?'Build error':'Live preview';$('error').textContent=st.error;
     if(version!==null && st.version!==version){
      const values={};document.querySelectorAll('input:not([type=file]),select').forEach(e=>values[e.id]=e.type==='checkbox'?e.checked:e.value);
-     sessionStorage.setItem('radioInputs',JSON.stringify({mode,theme,freeze,paused,ms,f:+$('freq').value,menu,sel,values}));location.reload()
+     sessionStorage.setItem('radioInputs',JSON.stringify({mode,theme,freeze,paused,ms,f:+$('freq').value,menu,sel,savedFM,fromMenu,values}));location.reload()
     }
     version=st.version
    }catch{$('status').textContent='Server stopped'}

@@ -23,20 +23,42 @@
 #include "Config.h"
 #include "apps/Stations.h"
 #include "core/State.h"
+#include "core/Dialogs.h"
 #include "core/Controls.h"
 void applyVolume();
 void printHeapStats();
 #include "apps/FM.h"
 #include "apps/Bluetooth.h"
-#include "apps/InternetRadio.h"
-#include "core/Playback.h"
 #include "core/Network.h"
 #include "core/Clock.h"
+#include "apps/InternetRadio.h"
+#include "core/Playback.h"
 #include "core/Portal.h"
 #include "PlayerUI.h"
 
 #include "core/Menus.h"
 #include "core/SerialCommands.h"
+
+// Shared by a cold boot and a direct switch from the analog tuner.
+void startDigitalSource(bool fromFM){
+  screen=clockMode ? SCR_HOME : SCR_PLAYER;
+  wake();
+  if(btMode){
+    WiFi.mode(WIFI_OFF);
+    wifiOk=false;
+    render();
+    startBluetooth();
+  }else{
+    // Releasing BT memory is irreversible until reboot.
+    esp_err_t released=esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);
+    Serial.printf("BT memory release: %d; heap: %u\n",(int)released,ESP.getFreeHeap());
+    if(fromFM && released!=ESP_OK){ESP.restart();return;}
+    if(clockMode)beginWifiJoin();
+    else netRadio::begin();
+    render();
+  }
+  lastInput=millis();
+}
 
 // Startup and the nonblocking application loop.
 void setup() {
@@ -59,6 +81,7 @@ void setup() {
   screen=clockMode?SCR_HOME:SCR_PLAYER;
   stationIdx = prefs.getInt("st", 0);
   
+  btSounds=prefs.getBool("btSounds",true);
   setBright     = prefs.getUChar("br", 8);
   setDim        = prefs.getUChar("dim", 1);
   setStandbyIdx = prefs.getUChar("sb", 2);
@@ -93,37 +116,20 @@ void setup() {
 
   if(setupMode){esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);runWifiPortal();return;}
   if(fmMode){
-    showMsg("FM radio","Starting...");
-    startFM();lastInput=millis();return;
+    startFM();render();lastInput=millis();return;
   }
   if(!btMode && !clockMode && !radioSSID().length()){
     esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);runWifiPortal();return;
   }
-  showMsg(btMode ? "Bluetooth mode" : "WiFi radio", "Starting...");
-  delay(400);
-
-  if (btMode) {
-    WiFi.mode(WIFI_OFF);
-    wifiOk = false;
-    showMsg("Bluetooth ready", BT_NAME);
-    startBluetooth();
-  } else {
-    // Mode switching already reboots, so BT memory can be released for this boot.
-    esp_err_t released = esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);
-    Serial.printf("BT memory release: %d; heap: %u\n", (int)released, ESP.getFreeHeap());
-    screen = clockMode ? SCR_HOME : SCR_PLAYER;
-    showMsg("Connecting WiFi", radioSSID().c_str());
-    wifiOk = connectWifi(12000);
-    if (wifiOk) { showMsg("Syncing time", "..."); syncTime(); wifiBars = rssiToBars(WiFi.RSSI()); if(!clockMode) startStream(); }
-  }
-  lastInput = millis();
+  startDigitalSource(false);
   Serial.println(F("\nReady. Type help for commands."));
 }
 
 void loop() {
-  serviceAudio();
+  netRadio::poll();
   uint32_t now = millis();
 
+  dialogs::tick();
   for (auto &b : btns) pollBtn(b);
   serialPoll();
   static uint32_t lastHeapReport = 0;
@@ -139,35 +145,55 @@ void loop() {
   Ev e;
   while ((e = popEv()) != EV_NONE) { lastInput = now; handleEvent(e); }
 
-  if(sleepDuration && millis()-sleepStart>=sleepDuration) {sleepDuration=0;if(!clockMode) rebootSpecial(true);}
+  if(!fmScan::active()){
+    if(sleepDuration && millis()-sleepStart>=sleepDuration) {sleepDuration=0;if(!clockMode) rebootSpecial(true);}
+  }else lastInput=millis();
   pollPot();
   if(fmMode)serviceFM();else trackClockTick();
   if (btMode) updateViz();
 
   uint16_t sb = STANDBY_SECS[setStandbyIdx];
-  if (screen != SCR_TIME && sb > 0 && !dimmed && millis() - lastInput > (uint32_t)sb * 1000UL) {
+  if (!dialogs::state.active() && sb > 0 && !dimmed && millis() - lastInput > (uint32_t)sb * 1000UL) {
     enterStandby(true);
   }
 
   
 
-  static uint32_t lastHk = 0, lastReconn = 0;
-  if (!fmMode && !btMode && now - lastHk > 2000) {
-    lastHk = now;
-    bool wasOnline = wifiOk;
-    wifiOk = (WiFi.status() == WL_CONNECTED);
-    if (wifiOk && !wasOnline) configTzTime("IST-5:30", NTP_SERVER);
-    wifiBars = wifiOk ? rssiToBars(WiFi.RSSI()) : 0;
-    if (!clockMode && !radioPaused && wifiOk && !streamStarted) { startStream(); if (customActive) reqUrlFlag = true; }
-    else if (!wifiOk && now - lastReconn > 10000) { lastReconn = now; WiFi.reconnect(); }
+  // A switch during input handling may have set wifiAttemptMs after loop entry.
+  now=millis();
+  static uint32_t lastHk=0;
+  if(clockMode && (wifiJoining || wifiOk) &&
+     now-lastHk >= (wifiJoining ? 100UL : 2000UL)){
+    lastHk=now;
+    bool wasOnline=wifiOk;
+    wifiOk=WiFi.status()==WL_CONNECTED;
+    if(wifiOk){
+      wifiJoining=false;
+      wifiBars=rssiToBars(WiFi.RSSI());
+      if(!wasOnline){
+        syncTime();
+        render();
+      }
+    }else{
+      wifiBars=0;
+      if(wasOnline){
+        wifiJoining=true;
+        wifiAttemptMs=now;
+      }
+      if(now-wifiAttemptMs>=12000UL){
+        wifiAttemptMs=now;
+        WiFi.reconnect();
+      }
+    }
   }
 
   static uint32_t lastDraw = 0;
   uint32_t interval = fmMode ? 70 : !btMode ? 250 : (screen == SCR_PLAYER) ? 40 : (screen == SCR_HOME ? (dimmed ? 250 : 60) : 80);
+  // Sample the marquee more often only while long text is on the player.
+  if(screen==SCR_PLAYER && !btMode && playerScrolling)interval=33;
   if (now - lastDraw >= interval) {
     lastDraw = now;
     render();
   }
-  serviceAudio();
-  if(btMode || fmMode || clockMode)delay(2);
+  delay(2);
 }

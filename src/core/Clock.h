@@ -20,9 +20,10 @@ int monthDays(){
   return days[editMonth-1]+(editMonth==2 && editYear%4==0);
 }
 void beginTimeEdit(){
+  editYear=2026;editMonth=editDay=1;
   time_t n=time(nullptr); struct tm t={};
   if(timeValid()){localtime_r(&n,&t);if(hasCalendarDate()){editYear=t.tm_year+1900;editMonth=t.tm_mon+1;editDay=t.tm_mday;}editHour=t.tm_hour;editMinute=t.tm_min;}
-  timeField=0;screen=SCR_TIME;
+  timeField=0;
 }
 void rotateTime(int d){
   switch(timeField){
@@ -34,17 +35,17 @@ void rotateTime(int d){
   }
   editDay=constrain(editDay,1,monthDays());
 }
-void saveTimeEdit(){
+bool saveTimeEdit(){
   struct tm local={};
   local.tm_year=editYear-1900; local.tm_mon=editMonth-1;
   local.tm_mday=editDay; local.tm_hour=editHour; local.tm_min=editMinute;
   local.tm_isdst=0;
   time_t utc=mktime(&local);
-  if(utc!=(time_t)-1){
-    struct timeval tv={utc,0}; settimeofday(&tv,nullptr);
-    savedEpoch=utc;
+  if(utc!=(time_t)-1 && local.tm_year==editYear-1900){
+    struct timeval tv={utc,0}; if(settimeofday(&tv,nullptr))return false;
+    savedEpoch=utc;return true;
   }
-  screen=SCR_SETTINGS;
+  return false;
 }
 
 
@@ -59,8 +60,7 @@ int rssiToBars(int rssi) {
 void syncTime() {
   ntpPending=false;
   configTzTime("IST-5:30", NTP_SERVER);
-  uint32_t t = millis();
-  while (!ntpPending && millis() - t < 6000) delay(200);
+  // SNTP updates the system clock asynchronously.
 }
 
 // ESP32 system clock, set manually or by WiFi/NTP.

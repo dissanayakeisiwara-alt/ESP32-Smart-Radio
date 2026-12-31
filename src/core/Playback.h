@@ -1,10 +1,9 @@
 #pragma once
 void trackClockTick() {
-  static uint32_t lastPos = 0, lastMove = 0, lastT = 0;
-  uint32_t now = millis();
-  uint32_t pos = vizPos;
-  if (pos != lastPos) { lastPos = pos; lastMove = now; }
-  audioActive = btMode ? (a2dp_sink.is_connected() && a2dp_sink.get_audio_state() == ESP_A2D_AUDIO_STATE_STARTED && now - lastMove < 500) : (!radioPaused && lastRadioPCM != 0 && now - lastRadioPCM < 1500);
+  if(btMode){radioBT::poll();return;}
+  static uint32_t lastT=0;
+  uint32_t now=millis();
+  audioActive=!radioPaused && lastRadioPCM && now-lastRadioPCM<1500;
   if (lastT && audioActive) elapsedMs += now - lastT;
   lastT = now;
 }
@@ -23,24 +22,31 @@ void pollPot(){
   if(last>=0 && (level==last || abs(filtered-last*273)<168))return;
   if(last>=0){lastInput=millis();if(dimmed){dimmed=false;setBacklight(setBright);screen=SCR_PLAYER;}}
   last=uiVol=level;
-  if(fmReady || audio || v9SinkReady)applyVolume();
+  if(fmReady || netRadio::worker || v9SinkReady)applyVolume();
 }
 
 
 void applyVolume() {
   int v = muted ? 0 : uiVol;
   if(clockMode)return;
-  if(fmMode){if(fmReady){tuner.setVolume(v);tuner.setMute(v==0);}return;}
-  if (btMode) a2dp_sink.set_volume((v * 127+7) / 15);
-  else        reqVolume = (v * 21 + 7) / 15;
+  if(fmMode){if(fmReady && !fmScan::active()){tuner.setVolume(v);tuner.setMute(v==0);}return;}
+  if(btMode){
+    radioBT::output.gain(btSounds,muted,uiVol);
+    a2dp_sink.set_volume(levels::bluetooth(v));
+  }
+  else netRadio::sendRequest(false);
 }
 
 // Diagnostic only: no audio buffer or playback changes.
 void printHeapStats() {
+  if(btMode)Serial.printf("BT queue overruns: %u\n",radioBT::output.overruns.load());
   Serial.printf("HEAP free=%u largest=%u minimum=%u bytes | RSSI=%d dBm | PCM age=%lu ms\n",
     (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap(),
-    (unsigned)ESP.getMinFreeHeap(), wifiOk && !btMode ? (int)WiFi.RSSI() : 0,
+    (unsigned)ESP.getMinFreeHeap(), netRadio::worker ? netRadio::cachedRSSI : (wifiOk && !btMode ? (int)WiFi.RSSI() : 0),
     (unsigned long)(lastRadioPCM ? millis()-lastRadioPCM : 0));
+  if(netRadio::worker)Serial.printf("[net] gen=%u stack_min=%u UI_stack_min=%u bytes\n",
+    (unsigned)netRadio::generation,(unsigned)uxTaskGetStackHighWaterMark(netRadio::worker),
+    (unsigned)uxTaskGetStackHighWaterMark(nullptr));
 }
 bool heapMonitor = false;
 
@@ -56,13 +62,7 @@ void togglePlay() {
     else a2dp_sink.play();
   } else {
     radioPaused = !radioPaused;
-    if (radioPaused) {
-      reqStation = -1; reqUrlFlag = false; radioStopPending = true;
-      lastRadioPCM = 0; audioActive = false;
-    } else {
-      if (!streamStarted && wifiOk) startStream();
-      if (customActive) reqUrlFlag = true; else reqStation = stationIdx;
-    }
+    netRadio::sendRequest(true);
   }
 }
 
@@ -78,19 +78,31 @@ void changeVolume(int d) {
 }
 
 void stopSource(){
+  if(btMode)radioBT::output.stop();
+  dialogs::closeDialog();
   if(timeValid())savedEpoch=time(nullptr);
   if(fmReady){fmSave();tuner.setMute(true);}
   digitalWrite(FM_RST,LOW);
-  if(audio)audio->stopSong();
+  if(netRadio::worker){radioPaused=true;netRadio::sendRequest(true);}
+  if(netRadio::stationDirty)netRadio::saveStation();
   if(btMode){a2dp_sink.set_volume(0);a2dp_sink.pause();}
-  saveSettings();
+
 }
+void startDigitalSource(bool fromFM);
 void selectSource(int id){
   if(!clockMode && id==(fmMode?2:btMode?1:0)){screen=SCR_PLAYER;return;}
   stopSource();
   prefs.putBool("clock",false);prefs.putUChar("source",id);
-  showMsg("Switching to",id==2?"FM radio":id==1?"Bluetooth":"Internet radio");
-  delay(180); ESP.restart();
+  // Only FM has neither an I2S owner nor an active network stack.
+  if(fmMode && !clockMode && (id==1 || (id==0 && radioSSID().length()))){
+    fmReady=fmMode=false;
+    btMode=(id==1);
+    elapsedMs=0;
+    audioActive=false;
+    startDigitalSource(true);
+    return;
+  }
+  ESP.restart();
 }
 void setModeTarget(bool bt){selectSource(bt?1:0);}
 void switchMode(){selectSource(fmMode?0:btMode?2:1);}

@@ -1,6 +1,7 @@
 #pragma once
+#include "AudioDiagnostics.h"
 // ===================== SERIAL COMMANDS =====================
-const char* SCREEN_NAMES[] = {"home", "player", "menu", "stations", "settings", "info", "eq", "wifi settings", "wifi help", "wifi reset", "time settings"};
+const char* SCREEN_NAMES[] = {"home", "player", "menu", "stations", "settings", "info", "eq", "wifi settings", "wifi help"};
 
 void setVolumeAbs(int v) {
   if(clockMode) return;
@@ -12,6 +13,7 @@ void setVolumeAbs(int v) {
 }
 
 void handleCommand(String line) {
+  if(fmScan::active()){if(line=="cancel")fmScan::cancel();return;}
   line.trim();
   if (line.length() == 0) return;
   String cl = line, arg = "";
@@ -21,6 +23,9 @@ void handleCommand(String line) {
   cl.toLowerCase();
   arg.toLowerCase();
 
+  if(dialogs::turn && (cl=="fm" || cl=="wifi" || cl=="bt" || cl=="clock" ||
+      cl=="eq" || cl=="preset" || cl=="station" || cl=="stations" ||
+      cl=="url" || cl.startsWith("http")))dialogs::closeDialog();
   if(cl=="fm"){selectSource(2);return;}
   if(cl=="+"||cl=="-"){changeVolume(cl=="+"?1:-1);return;}
   if(fmMode){
@@ -56,7 +61,7 @@ void handleCommand(String line) {
       else Serial.println("Unknown preset; type preset to list names");
     }
   }
-  else if (cl == "help") Serial.println("fm | MHz | r | rds | u/d | n/p | wifi | bt | stations | station N | vol 0-15 | url <direct stream URL> | paste URL | next | prev | play | pause | mute | clock | status | heap | heap on | heap off | eq B M T | preset [name]");
+  else if (cl == "help") Serial.println("fm | MHz | r | rds | u/d | n/p | wifi | bt | stations | station N | vol 0-15 | url <direct stream URL> | paste URL | next | prev | play | pause | mute | clock | status | heap | heap on | heap off | audioinfo | test connect | test disconnect | cuegain 0-100 | eq B M T | preset [name]");
   else if (cl == "clock") toggleClock();
   else if (cl == "wifisetup") rebootSpecial(clockMode,true);
   else if (cl == "sleep") { int m=arg.toInt(); sleepDuration=(uint32_t)constrain(m,0,120)*60000UL; sleepStart=millis(); }
@@ -91,13 +96,14 @@ void handleCommand(String line) {
 }
 
 void serialPoll() {
+  audioDiagnostics::poll();
   static String buf;
   static bool overflow = false;
-  while (Serial.available()) {
+  while (Serial.available() && !audioDiagnostics::pending[audioDiagnostics::offset]) {
     char c = Serial.read();
     if (c == '\n' || c == '\r') {
       if (overflow) Serial.println("Command too long; discarded.");
-      else if (buf.length()) { if(dimmed)screen=clockMode?SCR_HOME:SCR_PLAYER; wake(); handleCommand(buf); }
+      else if (buf.length() && !audioDiagnostics::command(buf)) { if(dimmed)screen=clockMode?SCR_HOME:SCR_PLAYER; wake(); handleCommand(buf); }
       buf = ""; overflow = false;
     } else if (!overflow) {
       if (buf.length() < 520) buf += c; else overflow = true;

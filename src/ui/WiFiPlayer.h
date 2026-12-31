@@ -15,21 +15,15 @@ inline void netRadio(Canvas c,unsigned ms){
   c.box(18,29,9,2);c.box(23,28,1,4);
   c.icon(20,33,"01110/11011/10001/11011/01110");
 }
-inline char* channelNumber(char* p,unsigned n){
-  if(n>999)n=999;
-  if(n>=100)*p++='0'+n/100;
-  if(n>=10)*p++='0'+n/10%10;
-  *p++='0'+n%10;return p;
-}
 inline void wifiPlayer(Canvas c,const State& s){
   bool live=s.online && s.playing && !s.paused;
   unsigned tick=live?s.ms:0;
   netRadio(c,tick);
-  playerLine(c,s.name,14,s.ms,true);
+  playerLine(c,s.name,14,s.nameMs,true);
   if(live && *s.title){
-    playerLine(c,s.title,28,s.ms);
-    if(*s.artist)playerLine(c,s.artist,37,s.ms);
-  }else if(!live)playerLine(c,!s.online?"NO WI-FI":s.paused?"PAUSED":"BUFFERING",28,s.ms);
+    playerLine(c,s.title,28,s.titleMs);
+    if(*s.artist)playerLine(c,s.artist,37,s.artistMs,false,scroll::ArtistMsPerPixel);
+  }else if(!live)playerLine(c,s.starting?"CONNECTING":!s.online?"NO WI-FI":s.paused?"PAUSED":"BUFFERING",28,s.ms);
   c.box(0,47,128,1);
   if(s.preset && s.channelCount){
     char label[16]="CHANNEL ";
@@ -38,6 +32,6 @@ inline void wifiPlayer(Canvas c,const State& s){
     c.text(label,1,53);
   }else c.text("CUSTOM STREAM",1,53);
   if(live && tick%1000<500){c.box(95,54,3,5);c.box(94,55,5,3);}
-  c.right(!s.online?"OFF":s.paused?"PAUSE":live?"LIVE":"WAIT",53);
+  c.right(s.starting?"WI-FI":!s.online?"OFF":s.paused?"PAUSE":live?"LIVE":"WAIT",53);
 }
 }

@@ -1,17 +1,17 @@
 #pragma once
 // ===================== TYPES =====================
 enum Screen : uint8_t {
-  SCR_HOME, SCR_PLAYER, SCR_MENU, SCR_STATIONS, SCR_SETTINGS, SCR_INFO, SCR_EQ, SCR_WIFI_SETTINGS, SCR_WIFI_HELP, SCR_WIFI_RESET, SCR_TIME
+  SCR_HOME, SCR_PLAYER, SCR_MENU, SCR_STATIONS, SCR_SETTINGS, SCR_INFO, SCR_EQ, SCR_WIFI_SETTINGS, SCR_WIFI_HELP
 };
 enum MenuId : uint8_t {
   M_FM, M_PLAYER, M_WIFI_RADIO, M_BT_MODE, M_SETTINGS, M_STANDBY, M_INFO, M_EQ, M_CLOCK, M_SETUP
 };
 enum Ev : uint8_t {
-  EV_NONE = 0, EV_ENC_SHORT, EV_ENC_LONG, EV_PREV, EV_NEXT, EV_PLAY, EV_PLAY_LONG, EV_MENU, EV_MENU_LONG
+  EV_NONE = 0, EV_ENC_SHORT, EV_ENC_LONG, EV_PREV, EV_NEXT, EV_PLAY, EV_PLAY_LONG, EV_MENU, EV_MENU_LONG, EV_SEEK_UP, EV_SEEK_DOWN
 };
 
 struct Btn {
-  uint8_t pin; bool down; bool longFired; uint32_t t0; uint32_t lastChange; Ev sEv; Ev lEv;
+  uint8_t pin; bool down; bool longFired; uint32_t t0; uint32_t lastChange; Ev sEv; Ev lEv; unsigned pressEpoch;
 };
 
 struct MarqueeSlot {
@@ -22,31 +22,24 @@ struct MarqueeSlot {
 // ===================== GLOBALS =====================
 U8G2_ST7920_128X64_F_HW_SPI u8g2(U8G2_R0, LCD_CS, LCD_RST);
 Preferences prefs;
-Audio* audio = nullptr;
-BluetoothA2DPSink a2dp_sink;
+bool btSounds=true;
 
 RTC_DATA_ATTR time_t savedEpoch = 0;
 bool btMode = false;
 bool clockMode=false, setupMode=false;
 uint32_t sleepStart=0, sleepDuration=0;
 bool wifiOk = false;
-bool streamStarted = false;
-volatile uint32_t lastRadioPCM = 0;
+bool wifiJoining=false;
+uint32_t wifiAttemptMs=0;
+uint32_t lastRadioPCM = 0;
 int  stationIdx = 0;
 int uiVol = 0; // ADC34, 0..15
 bool muted = false;
 bool radioPaused = false;
-bool radioStopPending = false;
-
-volatile int reqStation = -1;
-volatile int reqVolume  = -1;
 
 char streamTitle[96] = "";
 char icyStation[64]  = "";
-char btTitle[64]     = "";
-char btArtist[64]    = "";
 char reqUrl[512]     = "";
-volatile bool reqUrlFlag = false;
 bool customActive = false;
 
 bool timeValid();
@@ -81,16 +74,17 @@ const char*    STANDBY_NAMES[5] = {"Off", "30 s", "1 min", "2 min", "5 min"};
 Screen   screen = SCR_HOME;
 bool     dimmed = false;
 int      menuSel = 0, stSel = 0, setSel = 0;
-bool     editing = false;
+
 int8_t eqGain[3] = {0,0,0};
 int eqSel = 0;
 bool eqPending = false;
 // Atomic packed settings: UI writes, Bluetooth audio callback reads.
 uint32_t btEQWord = 0x080808;
 uint32_t btEQRate = 44100;
+const int8_t* audibleEQ=eqGain;
 void publishEQ() {
   uint32_t word = 0;
-  for (int i=0;i<3;i++) word |= uint32_t(eqGain[i]+8) << (8*i);
+  for (int i=0;i<3;i++) word |= uint32_t(audibleEQ[i]+8) << (8*i);
   __atomic_store_n(&btEQWord, word, __ATOMIC_RELEASE);
   eqPending = true;
 }
@@ -110,6 +104,5 @@ void presetEQ(int p) { if(p<0 || p>=EQ_COUNT || p==activeEQ()) return; for(int i
 uint32_t lastInput = 0;
 
 volatile uint32_t elapsedMs = 0;
-uint32_t btDurMs = 0;
 bool     audioActive = false;
 int      wifiBars = 0;

@@ -4,9 +4,8 @@ void drawCentered(int y, const char* s) {
   u8g2.drawStr((128 - u8g2.getStrWidth(s)) / 2, y, s);
 }
 
-// Scrolls once per cycle, rests stationary at offset 0 for restMs (default 60s), then repeats.
-void drawMarqueeSlot(MarqueeSlot &slot, int x, int y, int w, const char* s,
-                     uint32_t restMs = 60000UL, uint32_t msPerPx = 35UL) {
+#include "../ui/UiConfig.h"
+void drawMarqueeSlot(MarqueeSlot &slot, int x, int y, int w, const char* s) {
   char clean[96];
   sanitizeAscii(clean, sizeof(clean), s);
 
@@ -24,17 +23,8 @@ void drawMarqueeSlot(MarqueeSlot &slot, int x, int y, int w, const char* s,
     return;
   }
 
-  const int gap = 24;
-  uint32_t travelPx = (uint32_t)(tw + gap);
-  uint32_t scrollMs = travelPx * msPerPx;
-  uint32_t totalMs  = restMs + scrollMs;
-  uint32_t elapsed  = (millis() - slot.cycleStart) % totalMs;
-
-  int off = 0;
-  if (elapsed >= restMs) {
-    off = (int)(((uint64_t)(elapsed - restMs) * travelPx) / scrollMs);
-  }
-
+  const int gap = lcd::scroll::GapPixels;
+  int off=lcd::scroll::offset(millis()-slot.cycleStart,tw+gap,lcd::scroll::TitleMsPerPixel);
   u8g2.drawStr(x - off, y, clean);
   if (off > 0) {
     u8g2.drawStr(x - off + tw + gap, y, clean);
@@ -66,7 +56,7 @@ void drawPlayGlyph(int x, int y, bool playing) {
 }
 
 void drawSourceIcon() {
-  if (btMode) { if (a2dp_sink.is_connected() || ((millis() / 500) % 2)) drawBtIcon(0, 0); }
+  if (btMode) { if (radioBT::view.linked || ((millis() / 500) % 2)) drawBtIcon(0, 0); }
   else drawWifiIcon(0, 1, wifiOk ? wifiBars : 0);
 }
 
@@ -74,7 +64,8 @@ void drawMiniViz(int x, int y, int w, int h) {
   int bars = 16;
   int step = max(1, w / bars);
   for (int i = 0; i < bars; i++) {
-    int bh = max(1, (int)(vizBars[i] * h));
+    int bh = (int)(vizBars[i] * h + 0.5f);
+    if(!bh)continue;
     u8g2.drawBox(x + i * step, y + h - bh, max(2, step - 2), bh);
   }
 }

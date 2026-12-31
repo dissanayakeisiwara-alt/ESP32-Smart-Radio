@@ -43,4 +43,4 @@
 #define USE_LONG_TIMEOUT 1
 #define STEPS_PER_DETENT 4
 #define LONG_PRESS_MS    700
-#define USE_BT_PLAYPOS   0
+#define USE_BT_PLAYPOS   1

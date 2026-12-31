@@ -18,16 +18,59 @@ inline void btVinyl(Canvas c,const State& s){
       c.box(15+x,28+y,1,1);
   }
 }
+inline void trackTime(char* out,unsigned seconds){
+  if(seconds>=3600){
+    unsigned h=seconds/3600;
+    if(h>=1000){*out++='0'+h/1000;*out++='0'+h/100%10;pairDigits(out,h%100);out+=2;}
+    else out=channelNumber(out,h);
+    *out++=':';
+  }
+  pairDigits(out,seconds/60%60);out[2]=':';pairDigits(out+3,seconds%60);out[5]=0;
+}
 inline void bluetoothPlayer(Canvas c,const State& s){
-  if(!s.online){c.text("BLUETOOTH",0,16,2);c.text("WAITING FOR PHONE",1,35);return;}
-  char timer[]="00:00";
-  pairDigits(timer,(s.seconds/60)%100);pairDigits(timer+3,s.seconds%60);
+  if(!s.online){
+    // The handset stays inside columns 0..30, including its three signal arcs.
+    int phase=(s.ms/220)%6;
+    int x=2+(phase==1?1:phase==2?-1:0);
+    c.box(x+2,15,13,29); c.box(x,17,17,25);
+    c.box(x+1,16,15,27,false);
+    c.box(x+1,16,1,1); c.box(x+15,16,1,1);
+    c.box(x+1,42,1,1); c.box(x+15,42,1,1);
+    c.box(x+6,17,5,1); c.box(x+7,40,3,2);
+    c.icon(x+4,22,"000010000/000011000/000010100/100010010/010010100/001011000/000110000/001011000/010010100/100010010/000010100/000011000/000010000");
+    int waves=phase<3?phase+1:5-phase;
+    if(waves>=1)c.icon(21,26,"10/01/01/01/10");
+    if(waves>=2)c.icon(23,24,"100/010/001/001/001/001/001/010/100");
+    if(waves>=3)c.icon(25,22,"10000/01000/00100/00010/00001/00001/00001/00001/00001/00010/00100/01000/10000");
+    playerLine(c,"BLUETOOTH",14,0,true);
+    playerLine(c,s.name,28,s.nameMs);
+    playerLine(c,"NOT CONNECTED",37,0);
+    c.box(0,47,128,1);
+    c.text("CONNECT FROM PHONE",10,53);
+    return;
+  }
   btVinyl(c,s);
-  playerLine(c,*s.title?s.title:"BLUETOOTH",14,s.ms,true);
-  playerLine(c,*s.artist?s.artist:"BLUETOOTH AUDIO",27,s.ms);
-  c.icon(33,36,"0111110/1001001/1001001/1001111/1000001/1000001/0111110");
-  c.text(timer+(timer[0]=='0'),44,36);
-  if(!s.playing || s.paused)c.right("PAUSED",36);
-  else c.spectrum(s);
+  bool idle=!*s.title && !*s.artist && !s.playing && !s.seconds && !s.duration;
+  playerLine(c,*s.title?s.title:"BLUETOOTH",14,s.titleMs,true);
+  playerLine(c,*s.artist?s.artist:idle && *s.name?s.name:"BLUETOOTH AUDIO",
+             27,idle?s.nameMs:s.artistMs,false,scroll::ArtistMsPerPixel);
+  if(idle){c.text("CONNECTED",33,36);return;}
+  if(!s.playing || s.paused)c.text("PAUSED",33,36);
+  if(s.estimated)c.right("EST",36);
+  char elapsed[12],total[12];
+  unsigned sec=s.duration && s.seconds>s.duration?s.duration:s.seconds;
+  trackTime(elapsed,sec);
+  if(!s.duration){
+    c.text(elapsed,0,45);
+    c.spectrum(s,11);
+    return;
+  }
+  trackTime(total,s.duration);
+  c.text(elapsed,0,45);c.right(total,45);
+  int left=length(elapsed)*6+2,right=125-length(total)*6;
+  int pos=left+sec*(right-left)/s.duration;
+  c.box(left,48,right-left+1,2);
+  c.box(pos-1,47,3,3);
+  c.spectrum(s,11);
 }
 }

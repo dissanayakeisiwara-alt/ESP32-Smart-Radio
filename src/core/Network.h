@@ -10,15 +10,16 @@ String radioSSID() {
 String radioPassword() {
   return WIFI_SSID[0] && !phoneSelected() ? String(WIFI_PASS) : prefs.getString("pass", "");
 }
-bool connectWifi(uint32_t timeoutMs) {
+void beginWifiJoin(){
+  wifiOk=false;
+  wifiBars=0;
+  wifiJoining=false;
+  String ssid=radioSSID(), pass=radioPassword();
+  if(!ssid.length())return;
+  wifiJoining=true;
+  wifiAttemptMs=millis();
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
-  String ssid=radioSSID(), pass=radioPassword();
-  if(!ssid.length()) return false;
   WiFi.begin(ssid.c_str(),pass.c_str());
   WiFi.setSleep(false);
-  uint32_t t = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t < timeoutMs) delay(200);
-  WiFi.setSleep(false);
-  return WiFi.status() == WL_CONNECTED;
 }
