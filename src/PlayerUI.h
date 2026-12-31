@@ -47,6 +47,13 @@ void drawPlayer(){
     for(int i=0;i<16;i++)
       s.bars[i]=(3*(historyRSSI[2*i]+historyRSSI[2*i+1])+1)/2;
   }else if(btMode){
+    static uint32_t revision=0;
+    if(revision!=radioBT::view.revision){
+      revision=radioBT::view.revision;
+      titleRow.cycleStart=artistRow.cycleStart=s.ms;
+    }
+    s.playing=radioBT::view.displayPlaying;
+    if(s.online)s.ms=radioBT::view.animationMs;
     s.name=s.online?radioBT::view.name:BT_NAME;
     const auto& track=radioBT::view.track;
     s.duration=(track.duration+999ULL)/1000;

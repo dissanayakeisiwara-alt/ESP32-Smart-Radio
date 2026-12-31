@@ -338,7 +338,7 @@ void render() {
   // Avoid SPI transfers when the radio screen has not changed.
   static uint8_t previous[1024];
   static bool valid = false;
-  if (btMode || !valid || memcmp(previous, u8g2.getBufferPtr(), sizeof(previous)) != 0) {
+  if (!valid || memcmp(previous, u8g2.getBufferPtr(), sizeof(previous)) != 0) {
     u8g2.sendBuffer();
     memcpy(previous, u8g2.getBufferPtr(), sizeof(previous));
     valid = true;

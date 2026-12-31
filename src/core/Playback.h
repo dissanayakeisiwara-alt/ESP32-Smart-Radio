@@ -51,14 +51,14 @@ void printHeapStats() {
 bool heapMonitor = false;
 
 
-void nextItem() { if(fmMode){fmSeek(true);return;} if(clockMode) return; if (btMode) a2dp_sink.next();     else playStation(stationIdx + 1); }
-void prevItem() { if(fmMode){fmSeek(false);return;} if(clockMode) return; if (btMode) a2dp_sink.previous(); else playStation(stationIdx - 1); }
+void nextItem() { if(fmMode){fmSeek(true);return;} if(clockMode) return; if (btMode) radioBT::skip(true);     else playStation(stationIdx + 1); }
+void prevItem() { if(fmMode){fmSeek(false);return;} if(clockMode) return; if (btMode) radioBT::skip(false); else playStation(stationIdx - 1); }
 
 void togglePlay() {
   if(fmMode){muted=!muted;applyVolume();return;}
   if(clockMode) return;
   if (btMode) {
-    if (a2dp_sink.get_audio_state() == ESP_A2D_AUDIO_STATE_STARTED) a2dp_sink.pause();
+    if (a2dp_sink.get_audio_state() == ESP_A2D_AUDIO_STATE_STARTED) radioBT::pause();
     else a2dp_sink.play();
   } else {
     radioPaused = !radioPaused;

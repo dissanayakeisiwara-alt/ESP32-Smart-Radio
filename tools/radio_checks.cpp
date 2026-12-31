@@ -121,6 +121,79 @@ void checkSession(){
   t.length(UINT32_MAX);assert(!t.duration);t.length(0);t.tick(112,true);assert(t.elapsed==100 && !t.duration);
   char tm[12];lcd::trackTime(tm,3661);assert(!strcmp(tm,"1:01:01"));
 }
+void checkTransitions(){
+  using namespace radioBT;
+  Session s;
+  uint8_t a[6]={1},b[6]={2},none[6]={};
+  assert(s.link(true,a,0));
+  s.streamState(true,10);s.playbackState(1,20);
+  s.title("First",30);s.artist("Artist A",40);s.duration(210000,50);
+  s.tick(200);s.position(8000,300);
+  assert(s.displayPlaying && s.track.duration==210000);
+
+  // Next from a button or the encoder, followed by separately delivered fields.
+  s.skip(400);s.streamState(false,410);s.playbackState(2,420);
+  s.trackEvent(460);s.artist("Artist B",470);s.duration(180000,490);
+  uint32_t angle=s.animationMs;
+  s.tick(900);
+  assert(!s.playing() && s.displayPlaying && s.track.elapsed==8110 && s.animationMs==angle);
+  assert(!strcmp(s.track.title,"First") && !strcmp(s.track.artist,"Artist A"));
+  s.title("Second",950);s.tick(1099);assert(!strcmp(s.track.title,"First"));
+  s.tick(1100);
+  assert(!strcmp(s.track.title,"Second") && !strcmp(s.track.artist,"Artist B"));
+  assert(s.track.duration==180000 && !s.track.elapsed && s.displayPlaying);
+  s.streamState(true,1120);s.playbackState(1,1140);s.tick(1340);
+  assert(s.track.elapsed==200);
+
+  // Previous and rapid skips discard an incomplete generation.
+  s.skip(1400);s.trackEvent(1420);s.artist("Discard",1450);s.duration(9999,1460);
+  s.skip(1500);s.trackEvent(1540);s.title("Third",1570);s.position(70,1600);
+  s.tick(1720);
+  assert(!strcmp(s.track.title,"Third") && !*s.track.artist && !s.track.duration);
+  assert(s.track.elapsed==190 && s.track.exact);
+  s.artist("Artist C",1800);s.duration(190000,1850);s.tick(2000);
+  assert(!strcmp(s.track.artist,"Artist C") && s.track.duration==190000);
+  uint32_t rev=s.revision;
+  s.title("Third",2100);s.tick(2400);assert(s.revision==rev && s.track.exact);
+
+  // Phone-initiated change without a track event, artist first.
+  s.artist("Artist D",3000);s.tick(3300);
+  assert(!strcmp(s.track.artist,"Artist C"));
+  s.title("Fourth",3400);s.tick(3550);
+  assert(!strcmp(s.track.artist,"Artist D") && !s.track.duration && !s.track.exact);
+  assert(s.track.elapsed==150);
+
+  // A local pause bypasses grace and a real pause freezes the clock.
+  s.localPause(3600);assert(!s.displayPlaying);
+  s.playbackState(2,3620);s.streamState(false,3650);s.tick(6000);
+  assert(!s.displayPlaying && s.track.elapsed==200);
+  s.playbackState(1,6200);s.streamState(true,6300);s.tick(6400);
+  assert(s.displayPlaying && s.track.elapsed==300);
+
+  // Temporary gaps and call-like interruptions never create link edges.
+  s.streamState(false,6500);s.tick(6800);assert(s.displayPlaying && s.track.elapsed==400);
+  s.streamState(true,6850);s.playbackState(2,6950);s.tick(7349);assert(s.displayPlaying);
+  s.tick(7350);assert(!s.displayPlaying);
+  s.streamState(false,7400);s.tick(16000);
+  assert(s.track.elapsed==500 && s.serial==1 && !strcmp(s.track.title,"Fourth"));
+  s.streamState(true,16200);s.playbackState(1,16300);
+
+  // End of song, no metadata, then delayed data and real link loss.
+  s.track.length(10000);s.position(9900,16350);s.streamState(false,16450);
+  s.tick(16990);assert(s.displayPlaying && s.track.elapsed==10000);
+  s.trackEvent(17000);s.streamState(true,17000);
+  s.tick(17999);assert(!strcmp(s.track.title,"Fourth"));
+  s.tick(18000);assert(!*s.track.title && !*s.track.artist && s.track.elapsed==1000);
+  s.title("Late",18200);s.tick(18400);assert(!strcmp(s.track.title,"Late"));
+  s.skip(18500);assert(s.link(false,none,18520));
+  assert(!s.linked && !s.displayPlaying && !*s.track.title && !s.changing);
+  assert(s.link(true,b,18600) && !s.link(false,a,18620));
+  assert(s.linked && s.serial==3);
+  s.streamState(true,UINT32_MAX-300);s.skip(UINT32_MAX-220);
+  s.streamState(false,UINT32_MAX-210);s.trackEvent(UINT32_MAX-200);
+  s.title("Wrap",UINT32_MAX-90);s.tick(70);
+  assert(s.displayPlaying && !strcmp(s.track.title,"Wrap") && !s.track.elapsed);
+}
 void checkCues(){
   using namespace radioBT;
   for(int v=0;v<=15;v++){
@@ -180,4 +253,4 @@ void checkCues(){
   }
   printf("PCM bytes %u\n",unsigned(sizeof(BtCues::Connected)+sizeof(BtCues::Disconnected)));
 }
-int main(){checkSettings();checkSession();checkCues();puts("Radio checks passed");}
+int main(){checkSettings();checkSession();checkTransitions();checkCues();puts("Radio checks passed");}

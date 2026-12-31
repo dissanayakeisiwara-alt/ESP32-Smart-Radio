@@ -53,7 +53,9 @@ class Output : public BluetoothA2DPOutputLegacy {
       }
       int gain=level.load(),pct=percent.load();
       if(token!=mixer.seen || gain<=0 || !pct){
-        if(playing)log("cancelled",mixer.seen,frames,peak);
+        if(playing)log(token!=mixer.seen?"cancelled: superseded":
+                       gain==-2?"cancelled: sounds off":gain==-1?"cancelled: muted":
+                       !gain?"cancelled: VOL 0":"cancelled: gain 0",mixer.seen,frames,peak);
         playing=false;
         frames=peak=0;
       }
@@ -80,12 +82,12 @@ class Output : public BluetoothA2DPOutputLegacy {
       }
       if(err!=ESP_OK || written!=p.bytes){
         if(++errors==1 || hasCue)log("write error",token,frames,peak,err==ESP_OK?-1:err);
-        mixer.cue=Cue{};
-        playing=false;
+        mixer.finish();
+        playing=false;frames=peak=0;
       }else if(hasCue && mixer.cue.index>=mixer.cue.count){
         log("playback completed",token,frames,peak);
-        mixer.cue=Cue{};
-        playing=false;
+        mixer.finish();
+        playing=false;frames=peak=0;
       }
     }
     worker=nullptr;
@@ -97,6 +99,10 @@ class Output : public BluetoothA2DPOutputLegacy {
   bool diagnostic(char* buf,size_t n){
     Trace item;
     if(!traces || !xQueueReceive(traces,&item,0))return false;
+    if(!strncmp(item.text,"link ",5)){
+      snprintf(buf,n,"[bt session %u] %s\n",item.token,item.text);
+      return true;
+    }
     snprintf(buf,n,"[cue %u %s] %s samples/ch=%u peak=%u err=%d\n",
              item.token>>2,item.token&1?"connect":"disconnect",item.text,
              item.frames,item.peak,item.error);
@@ -138,14 +144,25 @@ class Output : public BluetoothA2DPOutputLegacy {
       !v?"suppressed: VOL 0":!percent?"suppressed: gain 0":nullptr;
     unsigned token=cueEvent(++sequence,up,!reason);
     log("requested",token);
-    log(reason?reason:"queued",token);
+    log(reason?reason:"accepted, queued",token);
     event=token;
+  }
+  void intermediate(unsigned serial,bool connecting){
+    log(connecting?"link connecting":"link disconnecting",serial);
+  }
+  void connection(unsigned serial,bool up,bool changed,bool mismatch,bool missing){
+    const char* state=up?"link connected":"link disconnected";
+    if(!changed)state=mismatch?"link stale disconnect ignored":
+      up?"link duplicate connect ignored":"link redundant disconnect ignored";
+    else if(!up && mismatch)state=missing?"link disconnected (address absent)":
+                                         "link disconnected (address changed)";
+    log(state,serial);
   }
   void link(unsigned serial,bool up){
     session=(serial<<1)|unsigned(up);
     request(up);
   }
-  void stop(){running=false;activeRate=0;event=0;}
+  void stop(){running=false;activeRate=0;session=0;event=0;}
   void end()override{
     stop();
     while(worker)vTaskDelay(1);

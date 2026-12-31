@@ -127,9 +127,11 @@ function tune(f){
  $('rt').value=i>=0?fm[i][2]:'';$('rds').checked=!!$('rt').value;
  $('strength').value=i<0?1:i===4?2:4;$('st').checked=i>=0;ms=0;draw()
 }
+// Simulate a short phone gap. Hold both rows until the replacement is ready.
+let pendingTrack=null,btRowStart=0;
 function song(t){$('title').value=t[0];$('artist').value=t[1];ms=0}
 function setMode(i){
- linkNotice=null;popup=null;mode=i;menu=0;paused=mute=false;ms=0;
+ pendingTrack=null;btRowStart=0;linkNotice=null;popup=null;mode=i;menu=0;paused=mute=false;ms=0;
  ['fm','net','bt'].forEach((id,j)=>$(id).hidden=j!==i);$('track').hidden=!i;
  if(i===1){$('wait').checked=false;song(tracks[1])}if(i===2)song(tracks[track]);
  $('hint').textContent=['Turn in 0.1 MHz steps. Tap Prev/Next for presets. Hold 600 ms to seek. Bars show signal history.','Animation runs during live playback with or without metadata. It stops when paused.','The desktop uses simulated bars. On the ESP32 they follow the Bluetooth audio.'][mode];
@@ -240,7 +242,12 @@ function skip(d,seek=false){
   tune(list.find(f=>d*(f-Number($('freq').value))>0)??list[0])
  }else if(mode===1){
   $('stream').value=index(Number($('stream').value)+d,stations.length);ms=0;
- }else{track=index(track+d,tracks.length);song(tracks[track]);elapsed=0}
+ }else{
+  if(!$('paired').checked)return;
+  track=index(track+d,tracks.length);
+  pendingTrack={start:ms,rows:tracks[track]};
+  draw();return
+ }
  paused=false;draw()
 }
 const saved=[8,1,2,0,[2026,1,1,12,0],0,1];
@@ -330,6 +337,7 @@ function ok(){
 function play(){if(popup)return;if(mode===1&&$('wait').checked){$('wait').checked=false;freeze=false;draw();return}if(mode===0)mute=!mute;else paused=!paused;draw()}
 let linkNotice=null;
 $('paired').onchange=()=>{
+ pendingTrack=null;btRowStart=0;
  const up=$('paired').checked;
  linkNotice=menu||popup?null:{kind:3,title:up?'Connected':'Disconnected',line:$('peer').value,detail:'',up,start:performance.now()};
  if(!up)$('peer').value='';
@@ -384,16 +392,21 @@ function render(id,m,opt={}){
  const data=new Uint8Array(api.memory.buffer,api.dataPtr(),16);
  for(let k=0;k<16;k++){
   let a=m===0?(signal?signal+.85*Math.sin(k*.82-ms/550)+.45*Math.cos(k*1.5-ms/380):0):playing?3+1.5*Math.sin(k*1.2+ms/380)+Math.cos(k*.76-ms/260):0;
+  if(m===2 && !opt.demo && pendingTrack)a*=limit(1-(ms-pendingTrack.start)/380,0,1);
   data[k]=m===2 && +$('vol').value===0 ? 0 : limit(Math.round(a*3),0,18);
  }
  let flags=64*Number($('estimate').checked)+Number(stereo)+2*Number(online)+4*Number(playing)+8*Number(isPaused)+16*Number(m===0&&mute&&!opt.demo);
  const [hour,minute]=($('time').value||'22:28').split(':').map(Number);
- let p=api.paint(m,ms,+$('vol').value,signal,frequency,preset,flags,idle?0:Math.floor(elapsed/1000),screen,selected,hour,minute,total,modal?.kind||0,modal?.yes?1:0,modal?.percent||0,duration);
+ let p=api.paint(m,ms,+$('vol').value,signal,frequency,preset,flags,idle?0:Math.floor(elapsed/1000),screen,selected,hour,minute,total,modal?.kind||0,modal?.yes?1:0,modal?.percent||0,duration,m===2&&!opt.demo?Math.max(0,ms-btRowStart):ms);
  let pixels=new Uint8Array(api.memory.buffer,p,1024);
  paintPixels(id,pixels)
 }
 function draw(){
  if(!api)return;
+ if(pendingTrack && (freeze || ms-pendingTrack.start>=150)){
+  [$('title').value,$('artist').value]=pendingTrack.rows;
+  pendingTrack=null;elapsed=0;btRowStart=ms
+ }
  if(popup){
   const elapsed=ms-popup.start;
   if(popup.kind===Kind.progress){
@@ -438,7 +451,7 @@ $('minus').onclick=()=>turn(-1);$('plus').onclick=()=>turn(1);
 $('freeze').onclick=()=>{freeze=!freeze;draw()};$('reset').onclick=reset;
 $('station').onchange=()=>{let row=fm[+$('station').value];tune(row?row[0]:900)};
 $('freq').oninput=()=>tune(+$('freq').value);$('details').ontoggle=draw;
-document.addEventListener('input',e=>{if(!popup && e.target.type!=='range' && !['peer','position','estimate','duration'].includes(e.target.id))ms=0;if(e.target.id==='stream')$('wait').checked=false;draw()});
+document.addEventListener('input',e=>{if(!popup && mode!==2 && e.target.type!=='range' && !['peer','position','estimate','duration'].includes(e.target.id))ms=0;if(e.target.id==='stream')$('wait').checked=false;draw()});
 const knob=$('dial');let drag=null,moved=false;
 knob.onwheel=e=>{e.preventDefault();turn(e.deltaY<0?1:-1)};
 let holdTimer;
@@ -470,7 +483,7 @@ async function start(){
  let last=performance.now();
  setInterval(()=>{
   const now=performance.now(),diff=Math.min(250,now-last);last=now;
-  if(!freeze&&!document.hidden){ms+=diff;if(mode===2&&$('paired').checked&&!paused&&!$('idle').checked)elapsed+=diff;draw()}
+  if(!freeze&&!document.hidden){ms+=diff;if(mode===2&&!pendingTrack&&$('paired').checked&&!paused&&!$('idle').checked)elapsed+=diff;draw()}
  },33);
  if(live){
   let version=null;
