@@ -67,7 +67,91 @@ int i2s_write(int port,const void* data,size_t bytes,size_t* written,int timeout
 }
 #include "../src/apps/BtOutput.h"
 using radioBT::output;
-void onIdle(){output.stop();}
+// Exercise ten genuine edges with a single worker, queue and driver lifetime.
+radioBT::Session session;
+uint8_t phone[6]={7},missing[6]={};
+int cycles=0,edges=0,completed=0;
+bool omitAddress=false;
+int recoveryStep=0;
+void recovery(){
+  char line[160];
+  bool failed=false,finished=false;
+  while(output.diagnostic(line,sizeof(line))){
+    if(strstr(line,"write error"))failed=true;
+    if(strstr(line,"playback completed"))finished=true;
+  }
+  int16_t song[]={1234,-2345};
+  switch(recoveryStep++){
+    case 1:
+      fail=true;output.link(1,true);break;
+    case 2:
+      assert(failed && !finished && frames==0);
+      fail=false;output.link(2,false);break;
+    case 3:
+      assert(finished && frames==35280 && peak==8979);
+      output.link(3,true);break;
+    case 4:
+      assert(finished && frames==70560);
+      expectMusic=true;
+      output.write((const uint8_t*)song,sizeof(song));break;
+    case 5:
+      assert(frames==70561);
+      // Drop old-session audio already queued when the phone disconnects.
+      output.write((const uint8_t*)song,sizeof(song));
+      expectMusic=false;
+      output.link(4,false);break;
+    case 6:
+      assert(finished && frames==105841);
+      output.gain(false,false,15);output.link(5,true);break;
+    case 7:
+      output.gain(true,true,15);output.link(6,false);break;
+    case 8:
+      assert(!finished && frames==105841);
+      output.gain(true,false,15);output.link(7,true);break;
+    case 9:
+      assert(finished && frames==141121);
+      output.stop();output.link(8,false);break;
+    default:assert(false);
+  }
+}
+void checkRecovery(){
+  frames=peak=0;recoveryStep=1;
+  assert(output.prepare() && output.begin());
+  output.gain(true,false,15);task(context);
+  assert(recoveryStep==10 && frames==141121);
+  recoveryStep=0;
+  puts("Worker recovery, disconnect during music, suppression and exit passed");
+}
+void onIdle(){
+  if(recoveryStep){recovery();return;}
+  if(!cycles){output.stop();return;}
+  char line[160];
+  while(output.diagnostic(line,sizeof(line))){
+    if(strstr(line,"playback completed")){
+      assert(strstr(line,"samples/ch=35280"));
+      ++completed;
+    }
+  }
+  if(edges==10){output.stop();return;}
+  bool up=edges%2==0;
+  auto peer=!up && omitAddress?missing:phone;
+  if(session.link(up,peer,edges*1500))output.link(session.serial,up);
+  assert(!session.link(up,peer,edges*1500+1));
+  ++edges;
+}
+void checkCycles(bool missingAddress){
+  session=radioBT::Session{};
+  omitAddress=missingAddress;edges=completed=0;cycles=1;
+  assert(output.prepare() && output.begin());
+  output.gain(true,false,15);
+  output.set_output_active(false);
+  task(context);
+  printf("Five cycles, missing address=%d, accepted=%u completed=%d\n",
+         missingAddress,session.serial,completed);
+  fflush(stdout);
+  assert(session.serial==10 && completed==10);
+  cycles=0;
+}
 void run(bool up,int gain,const char* status,unsigned count,unsigned limit){
   assert(output.prepare() && output.begin());
   output.set_output_active(false);
@@ -90,6 +174,7 @@ void run(bool up,int gain,const char* status,unsigned count,unsigned limit){
   assert(found);
 }
 int main(){
+  checkCycles(false);checkCycles(true);checkRecovery();
   run(false,15,"completed",35280,8979);
   run(true,15,"completed",38400,10500);
   run(true,0,"VOL 0",0,0);

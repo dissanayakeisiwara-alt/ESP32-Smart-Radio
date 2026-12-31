@@ -61,12 +61,9 @@ bool handle(Ev event){
 }
 void paint(const lcd::Dialog& model){
   if(!model.active())return;
-  u8g2.setFont(u8g2_font_profont10_mf);
-  lcd::drawDialog({u8g2.getBufferPtr()},model,[](lcd::Canvas,const char* s,int x,int y,bool on){
-    u8g2.setDrawColor(on?1:0);
-    u8g2.drawStr(x,y,s);
+  lcd::drawDialog({u8g2.getBufferPtr()},model,[](lcd::Canvas c,const char* s,int x,int y,bool on){
+    c.text(s,x,y,lcd::font::dialog,0,128,on);
   });
-  u8g2.setDrawColor(1);
 }
 void render(){paint(state);}
 }

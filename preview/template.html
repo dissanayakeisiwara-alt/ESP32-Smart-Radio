@@ -69,13 +69,13 @@ main{max-width:1150px}.grid{grid-template-columns:minmax(0,2.1fr) minmax(270px,1
 <div id="track" hidden><label>Title<input id="title" type="text" maxlength="95"></label><label>Artist<input id="artist" type="text" maxlength="95"></label></div>
 <hr><button id="reset">Reset inputs</button><p id="hint"></p>
 </aside></div>
-<details id="details"><summary>Compare player layouts</summary><div id="compare"></div></details>
+<details id="details"><summary>Compare LCD screens</summary><div id="compare"></div></details>
 <footer><small>Shared C++ renderer · WebAssembly</small><small>Sample data · No audio</small></footer>
 </main><script>
 const $=id=>document.getElementById(id);
 const stations=@@NAMES@@;
 const fm=[[1000,'SRI FM','EVENING REQUESTS - YOUR FAVOURITE SONGS'],[967,'HIRU FM','NOW PLAYING - SANDA MITHURI - KASUN KALHARA'],[948,'NETH FM','NEWS AND ENTERTAINMENT - SRI LANKA'],[1010,'YES FM','THE BEST MUSIC MIX - NOW PLAYING'],[985,'','']];
-const tracks=[['YELLOW','COLDPLAY'],['SANDA MITHURI','KASUN KALHARA'],['THE LONG AND WINDING ROAD','THE BEATLES']];
+const tracks=[['Yellow','Coldplay'],['Sanda Mithuri','Kasun Kalhara'],['THE LONG AND WINDING ROAD','THE BEATLES']];
 const palettes=[['#090f12','#eff9f7'],['#170e04','#ffca5a'],['#0d28ad','#d2d9ff']];
 const labels=['FM radio','Internet radio','Bluetooth'];
 let raw=new Uint8Array(1024);
@@ -118,7 +118,7 @@ const limit=(n,a,b)=>Math.max(a,Math.min(b,n));
 fm.forEach(([f,n],i)=>$('station').add(new Option((f/10).toFixed(1)+' · '+(n||'No RDS'),i)));
 $('station').add(new Option('Manual tuning','-1'));
 stations.forEach((n,i)=>$('stream').add(new Option(n,i)));
-['FM · RDS','FM · No RDS','Wi-Fi · Metadata','Wi-Fi · No metadata','Bluetooth','Wi-Fi · Offline'].forEach((n,i)=>{
+['FM · RDS','FM · No RDS','Wi-Fi · Metadata','Wi-Fi · No metadata','Bluetooth','Wi-Fi · Offline','Main menu','Settings','FM stations','Internet stations','Bluetooth waiting','Sound Presets','Settings dialog','Standby clock'].forEach((n,i)=>{
  $('compare').insertAdjacentHTML('beforeend','<section class="panel"><div class="line"><b>'+n+'</b></div><canvas width="128" height="64" id="c'+i+'"></canvas></section>')
 });
 function tune(f){
@@ -127,9 +127,11 @@ function tune(f){
  $('rt').value=i>=0?fm[i][2]:'';$('rds').checked=!!$('rt').value;
  $('strength').value=i<0?1:i===4?2:4;$('st').checked=i>=0;ms=0;draw()
 }
+// Simulate a short phone gap. Hold both rows until the replacement is ready.
+let pendingTrack=null,btRowStart=0;
 function song(t){$('title').value=t[0];$('artist').value=t[1];ms=0}
 function setMode(i){
- linkNotice=null;popup=null;mode=i;menu=0;paused=mute=false;ms=0;
+ pendingTrack=null;btRowStart=0;linkNotice=null;popup=null;mode=i;menu=0;paused=mute=false;ms=0;
  ['fm','net','bt'].forEach((id,j)=>$(id).hidden=j!==i);$('track').hidden=!i;
  if(i===1){$('wait').checked=false;song(tracks[1])}if(i===2)song(tracks[track]);
  $('hint').textContent=['Turn in 0.1 MHz steps. Tap Prev/Next for presets. Hold 600 ms to seek. Bars show signal history.','Animation runs during live playback with or without metadata. It stops when paused.','The desktop uses simulated bars. On the ESP32 they follow the Bluetooth audio.'][mode];
@@ -240,7 +242,12 @@ function skip(d,seek=false){
   tune(list.find(f=>d*(f-Number($('freq').value))>0)??list[0])
  }else if(mode===1){
   $('stream').value=index(Number($('stream').value)+d,stations.length);ms=0;
- }else{track=index(track+d,tracks.length);song(tracks[track]);elapsed=0}
+ }else{
+  if(!$('paired').checked)return;
+  track=index(track+d,tracks.length);
+  pendingTrack={start:ms,rows:tracks[track]};
+  draw();return
+ }
  paused=false;draw()
 }
 const saved=[8,1,2,0,[2026,1,1,12,0],0,1];
@@ -250,6 +257,7 @@ $('editor').onchange=()=>{
  const i=$('editor').selectedIndex-1,label=$('editor').value;
  $('editor').selectedIndex=0;
  if(i<0)return;
+ if(i===5){if(!mode)setMode(2);popup=null;menu=8;sel=saved[5];draw();return}
  if(i===7){show(Kind.confirm,'Reset WiFi?','Forget saved network','and open setup?');draw();return}
  let v=structuredClone(saved[i]),field=0;
  show(i<2?7:6,label,'','Press to save');
@@ -274,13 +282,13 @@ function turn(d){
  if(popup?.edit){popup.edit(d);draw();return}
  if(popup){if(popup.kind===Kind.confirm)popup.yes=d>0;draw();return}
  if(menu>=5){
-  const count=mode===1?stations.length:savedFM.length+(menu===5?3:0);
+  const count=menu===7?7:menu===8?12:mode===1?stations.length:savedFM.length+(menu===5?3:0);
   sel=limit(sel+d,0,Math.max(0,count-1));
   draw();return
  }
  if(menu===3||menu===4){menu=menu===3?4:3;draw();return}
  angle+=d*15;
- if(menu===1)sel=limit(sel+d,0,5);
+ if(menu===1)sel=limit(sel+d,0,mode?9:8);
  else if(!menu){
   if(mode===0)tune(875+index(Number($('freq').value)+d-875,206));
   else skip(d)
@@ -289,7 +297,8 @@ function turn(d){
 }
 function toggleMenu(){
  if(popup){exitDialog();return}
- if(menu===6){menu=5;sel=2}
+ if(menu===7||menu===8){sel=menu===8?4:mode?5:4;menu=1}
+ else if(menu===6){menu=5;sel=2}
  else if(menu===5 && fromMenu){menu=1;sel=2}
  else {menu=menu?0:1;sel=0}
  draw()
@@ -302,7 +311,12 @@ function ok(){
   if(action)action();
   draw();return
  }
- if(menu===6)deleteQuestion();
+ if(menu===8){if(sel===11)toggleMenu();else saved[5]=sel}
+ else if(menu===7){
+   if(sel===6)toggleMenu();
+   else{$('editor').selectedIndex=sel===5?7:sel+1;$('editor').onchange()}
+ }
+ else if(menu===6)deleteQuestion();
  else if(menu===5){
   if(!mode){
    if(sel===0){scanQuestion();draw();return}
@@ -323,20 +337,31 @@ function ok(){
   }
  }else if(menu===1 && mode===1 && sel===2)openList(true);
  else if(menu===1 && sel>=1 && sel<=3)setMode(sel-1);
- else if(menu===1 && sel===4)menu=2;
+ else if(menu===1 && mode && sel===4){menu=8;sel=saved[5]}
+ else if(menu===1 && sel===(mode?5:4)){menu=7;sel=0}
+ else if(menu===1 && [mode?6:5,mode?8:7].includes(sel))menu=2;
  else toggleMenu();
  draw()
 }
 function play(){if(popup)return;if(mode===1&&$('wait').checked){$('wait').checked=false;freeze=false;draw();return}if(mode===0)mute=!mute;else paused=!paused;draw()}
 let linkNotice=null;
 $('paired').onchange=()=>{
+ pendingTrack=null;btRowStart=0;
  const up=$('paired').checked;
  linkNotice=menu||popup?null:{kind:3,title:up?'Connected':'Disconnected',line:$('peer').value,detail:'',up,start:performance.now()};
  if(!up)$('peer').value='';
  elapsed=0;paused=false;draw()
 };
 $('position').oninput=()=>{elapsed=1000*limit(+$('position').value,0,4294967)};
+const rowTimes=new Map();
 function render(id,m,opt={}){
+ function age(row,value){
+   const key=id+'-'+m+'-'+row;
+   const prev=rowTimes.get(key);
+   const start=prev && prev.value===value && prev.start<=ms?prev.start:ms;
+   rowTimes.set(key,{value,start});
+   return ms-Math.max(start,m===2&&!opt.demo&&row!==0?btRowStart:0);
+ }
  const f=opt.freq??Number($('freq').value),i=fm.findIndex(x=>x[0]===f),j=Number($('stream').value);
  const online=opt.online??(!m||(m===1?$('online').checked:$('paired').checked));
  const meta=opt.meta??$('meta').checked,stereo=opt.stereo??$('st').checked;
@@ -350,50 +375,61 @@ function render(id,m,opt={}){
  const texts=[m===0?(rds&&i>=0?fm[i][1]:''):m===2?(online?$('peer').value:@@BT_NAME@@):stations[j],
   (m===1&&!meta)?'':(opt.title??$('title').value),opt.artist??$('artist').value,rds?(opt.rt??$('rt').value):''];
  if(idle)texts[1]=texts[2]='';
- let total=stations.length,preset=j+1,selected=sel,screen=opt.demo?0:menu,frequency=f;
+ let total=stations.length,preset=j+1,selected=opt.selection??sel,screen=opt.screen??(opt.demo?0:menu),frequency=f;
  if(!m){
   total=savedFM.length;
   preset=savedFM.findIndex(row=>row[0]===f)+1;
  }
- if(screen>=5){
+ if(screen===1 || screen>=5){
    const context=!m && screen===5;
-   const rows=m?stations:savedFM.map((row,n)=>labelFM(row,n)+' '+row[1]);
+   const rows=screen===1?['Now playing','FM radio'+(!m?' *':''),'Internet radio'+(m===1?' *':''),
+    'Bluetooth'+(m===2?' *':''),...(m?['Sound Presets']:[]),'Settings','Standby (dim clock)','Info','Clock mode','WiFi settings']:
+    screen===7?['Backlight '+saved[0],'Dim level '+saved[1],'Standby '+choices[2][saved[2]],'Clock '+choices[3][saved[3]],
+      'Set date / time','Bluetooth sounds '+choices[6][saved[6]],'< Back']:
+    screen===8?[...choices[5].map((v,n)=>(n===saved[5]?'* ':'  ')+v),'< Back']:
+    m?stations:savedFM.map((row,n)=>labelFM(row,n)+' '+row[1]);
    if(context){
     if(rows.length)rows.unshift('Saved Stations');
     rows.unshift(...actions);
-    if(sel>=3)selected++
+    if(selected>=3)selected++
    }
    total=rows.length;
-   const top=limit(selected-1,0,Math.max(0,total-4));
+   const top=screen===1?Math.max(0,selected-3):limit(selected-1,0,Math.max(0,total-4));
    if(!m){
     const playing=savedFM.findIndex(row=>row[0]===f);
     preset=playing<0?0:playing+1+(context?4:0)
    }
+   if(screen===1 || screen>=7)preset=0;
    for(let r=0;r<4;r++)texts[r]=(rows[top+r]||'').slice(0,21)
-  const [h,min]=$('time').value.split(':');
-  texts[4]=((+h+11)%12+1)+':'+min+(+h>=12?' PM':' AM');
+  const [h,min]=($('time').value||'22:28').split(':');
+  texts[4]=saved[3]?h+':'+min:((+h+11)%12+1)+':'+min+(+h>=12?' PM':' AM');
  }
  if(!opt.demo && (menu||popup||mode!==2||performance.now()-linkNotice?.start>=2000))linkNotice=null;
  if(linkNotice?.up)linkNotice.line=$('peer').value;
- const modal=opt.demo?null:popup||linkNotice;
+ const modal=opt.modal??(opt.demo?null:popup||linkNotice);
  if(modal){texts[4]??='';texts.push(modal.title,modal.line,modal.detail)}
  for(let k=0;k<texts.length;k++){
   let dst=new Uint8Array(api.memory.buffer,api.fieldPtr(k),128);dst.fill(0);
-  dst.set(new TextEncoder().encode((menu===5&&!opt.demo?texts[k]:texts[k].trim()).replace(/[^ -~]/g,'')).slice(0,127))
+  dst.set(new TextEncoder().encode((screen===8||screen===5?texts[k]:texts[k].trim()).replace(/[^ -~]/g,'')).slice(0,127))
  }
  const data=new Uint8Array(api.memory.buffer,api.dataPtr(),16);
  for(let k=0;k<16;k++){
   let a=m===0?(signal?signal+.85*Math.sin(k*.82-ms/550)+.45*Math.cos(k*1.5-ms/380):0):playing?3+1.5*Math.sin(k*1.2+ms/380)+Math.cos(k*.76-ms/260):0;
+  if(m===2 && !opt.demo && pendingTrack)a*=limit(1-(ms-pendingTrack.start)/380,0,1);
   data[k]=m===2 && +$('vol').value===0 ? 0 : limit(Math.round(a*3),0,18);
  }
- let flags=64*Number($('estimate').checked)+Number(stereo)+2*Number(online)+4*Number(playing)+8*Number(isPaused)+16*Number(m===0&&mute&&!opt.demo);
+ let flags=32*saved[3]+64*Number($('estimate').checked)+Number(stereo)+2*Number(online)+4*Number(playing)+8*Number(isPaused)+16*Number(m===0&&mute&&!opt.demo);
  const [hour,minute]=($('time').value||'22:28').split(':').map(Number);
- let p=api.paint(m,ms,+$('vol').value,signal,frequency,preset,flags,idle?0:Math.floor(elapsed/1000),screen,selected,hour,minute,total,modal?.kind||0,modal?.yes?1:0,modal?.percent||0,duration);
+ let p=api.paint(m,ms,+$('vol').value,signal,frequency,preset,flags,idle?0:Math.floor(elapsed/1000),screen,selected,hour,minute,total,modal?.kind||0,modal?.yes?1:0,modal?.percent||0,duration,age(0,m?texts[0]:texts[3]),age(1,texts[1]),age(2,texts[2]));
  let pixels=new Uint8Array(api.memory.buffer,p,1024);
  paintPixels(id,pixels)
 }
 function draw(){
  if(!api)return;
+ if(pendingTrack && (freeze || ms-pendingTrack.start>=150)){
+  [$('title').value,$('artist').value]=pendingTrack.rows;
+  pendingTrack=null;elapsed=0;btRowStart=ms
+ }
  if(popup){
   const elapsed=ms-popup.start;
   if(popup.kind===Kind.progress){
@@ -411,7 +447,7 @@ function draw(){
  $('dial').style.setProperty('--angle',angle+'deg');
  const qrOpen=menu===3||menu===4;
  $('qrhelp').hidden=!qrOpen;$('qr').textContent=qrOpen?'Back to player':'Wi-Fi setup QR';
- $('now').textContent=popup?popup.title:menu===6?'Delete Station':menu===5?(mode?'Internet stations':'FM stations'):qrOpen?'Wi-Fi setup':menu===1?'Source menu':menu===2?'Clock':labels[mode];
+ $('now').textContent=popup?popup.title:menu===8?'Presets':menu===7?'Settings':menu===6?'Delete Station':menu===5?(mode?'Internet stations':'FM stations'):qrOpen?'Wi-Fi setup':menu===1?'Source menu':menu===2?'Clock':labels[mode];
  $('level').value=$('vol').value;$('play').textContent=!mode?(mute?'Unmute':'Mute'):(paused||(mode===1&&$('wait').checked)?'Play':'Pause');
  $('freeze').textContent=freeze?'▶ Animate':'Ⅱ Freeze';render('lcd',mode);
  if($('details').open){
@@ -419,7 +455,15 @@ function draw(){
   render('c0',0,{...demo,freq:1000,signal:4,rds:true,rt:fm[0][2]});
   render('c1',0,{...demo,freq:985,signal:2,rds:false});
   render('c2',1,{...demo,title:tracks[1][0],artist:tracks[1][1]});render('c3',1,{...demo,meta:false});
-  render('c4',2,{...demo,title:tracks[0][0],artist:tracks[0][1]});render('c5',1,{...demo,online:false})
+  render('c4',2,{...demo,title:tracks[0][0],artist:tracks[0][1]});render('c5',1,{...demo,online:false});
+  render('c6',2,{...demo,screen:1,selection:1});
+  render('c7',2,{...demo,screen:7,selection:0});
+  render('c8',0,{...demo,screen:5,selection:3});
+  render('c9',1,{...demo,screen:5,selection:1});
+  render('c10',2,{...demo,online:false});
+  render('c11',2,{...demo,screen:8,selection:saved[5]});
+  render('c12',2,{...demo,screen:7,selection:0,modal:{kind:7,title:'Backlight',line:String(saved[0]),detail:'Press to save',percent:saved[0]*10}});
+  render('c13',2,{...demo,screen:2})
  }
 }
 children('modes').forEach((b,i)=>b.onclick=()=>{freeze=false;setMode(i)});
@@ -438,7 +482,7 @@ $('minus').onclick=()=>turn(-1);$('plus').onclick=()=>turn(1);
 $('freeze').onclick=()=>{freeze=!freeze;draw()};$('reset').onclick=reset;
 $('station').onchange=()=>{let row=fm[+$('station').value];tune(row?row[0]:900)};
 $('freq').oninput=()=>tune(+$('freq').value);$('details').ontoggle=draw;
-document.addEventListener('input',e=>{if(!popup && e.target.type!=='range' && !['peer','position','estimate','duration'].includes(e.target.id))ms=0;if(e.target.id==='stream')$('wait').checked=false;draw()});
+document.addEventListener('input',e=>{if(!popup && mode!==2 && !['title','artist','rt'].includes(e.target.id) && e.target.type!=='range' && !['peer','position','estimate','duration'].includes(e.target.id))ms=0;if(e.target.id==='stream')$('wait').checked=false;draw()});
 const knob=$('dial');let drag=null,moved=false;
 knob.onwheel=e=>{e.preventDefault();turn(e.deltaY<0?1:-1)};
 let holdTimer;
@@ -470,7 +514,7 @@ async function start(){
  let last=performance.now();
  setInterval(()=>{
   const now=performance.now(),diff=Math.min(250,now-last);last=now;
-  if(!freeze&&!document.hidden){ms+=diff;if(mode===2&&$('paired').checked&&!paused&&!$('idle').checked)elapsed+=diff;draw()}
+  if(!freeze&&!document.hidden){ms+=diff;if(mode===2&&!pendingTrack&&$('paired').checked&&!paused&&!$('idle').checked)elapsed+=diff;draw()}
  },33);
  if(live){
   let version=null;

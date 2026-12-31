@@ -75,31 +75,7 @@ Screen   screen = SCR_HOME;
 bool     dimmed = false;
 int      menuSel = 0, stSel = 0, setSel = 0;
 
-int8_t eqGain[3] = {0,0,0};
-int eqSel = 0;
-bool eqPending = false;
-// Atomic packed settings: UI writes, Bluetooth audio callback reads.
-uint32_t btEQWord = 0x080808;
-uint32_t btEQRate = 44100;
-const int8_t* audibleEQ=eqGain;
-void publishEQ() {
-  uint32_t word = 0;
-  for (int i=0;i<3;i++) word |= uint32_t(audibleEQ[i]+8) << (8*i);
-  __atomic_store_n(&btEQWord, word, __ATOMIC_RELEASE);
-  eqPending = true;
-}
-const char* EQ_PRESETS[] = {"Flat", "Bass Boost", "Deep Bass", "Rock", "Pop", "Jazz", "Classical", "Vocal", "Electronic", "Soft", "Night"};
-const int8_t EQ_VALUES[][3] = {{0,0,0},{6,1,0},{6,-2,-1},{4,-2,4},{1,3,2},{3,0,3},{2,-1,4},{-3,5,1},{5,-1,4},{2,0,-4},{-4,2,-2}};
-const int EQ_COUNT = sizeof(EQ_VALUES)/sizeof(EQ_VALUES[0]);
-int activeEQ() {
-  for (int p=0;p<EQ_COUNT;p++) {
-    if (eqGain[0]==EQ_VALUES[p][0] && eqGain[1]==EQ_VALUES[p][1] && eqGain[2]==EQ_VALUES[p][2]) return p;
-  }
-  return -1;
-}
-const char* activeEQName() { int p=activeEQ(); return p<0 ? "Custom" : EQ_PRESETS[p]; }
-void saveEQ() { for (int i=0;i<3;i++) prefs.putChar(i==0?"eq0":i==1?"eq1":"eq2", eqGain[i]); }
-void presetEQ(int p) { if(p<0 || p>=EQ_COUNT || p==activeEQ()) return; for(int i=0;i<3;i++) eqGain[i]=EQ_VALUES[p][i]; publishEQ(); saveEQ(); }
+#include "Equalizer.h"
 
 uint32_t lastInput = 0;
 

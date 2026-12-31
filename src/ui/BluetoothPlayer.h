@@ -42,32 +42,32 @@ inline void bluetoothPlayer(Canvas c,const State& s){
     if(waves>=1)c.icon(21,26,"10/01/01/01/10");
     if(waves>=2)c.icon(23,24,"100/010/001/001/001/001/001/010/100");
     if(waves>=3)c.icon(25,22,"10000/01000/00100/00010/00001/00001/00001/00001/00001/00010/00100/01000/10000");
-    playerLine(c,"BLUETOOTH",14,0,true);
-    playerLine(c,s.name,28,s.nameMs);
-    playerLine(c,"NOT CONNECTED",37,0);
+    playerLine(c,"BLUETOOTH",24,0,font::title);
+    playerLine(c,s.name,34,s.nameMs,font::metadata,scroll::StationMsPerPixel);
+    playerLine(c,"NOT CONNECTED",44,0);
     c.box(0,47,128,1);
-    c.text("CONNECT FROM PHONE",10,53);
+    c.text("CONNECT FROM PHONE",19,59);
     return;
   }
   btVinyl(c,s);
   bool idle=!*s.title && !*s.artist && !s.playing && !s.seconds && !s.duration;
-  playerLine(c,*s.title?s.title:"BLUETOOTH",14,s.titleMs,true);
+  playerLine(c,*s.title?s.title:"BLUETOOTH",24,s.titleMs,font::title);
   playerLine(c,*s.artist?s.artist:idle && *s.name?s.name:"BLUETOOTH AUDIO",
-             27,idle?s.nameMs:s.artistMs,false,scroll::ArtistMsPerPixel);
-  if(idle){c.text("CONNECTED",33,36);return;}
-  if(!s.playing || s.paused)c.text("PAUSED",33,36);
-  if(s.estimated)c.right("EST",36);
+             34,idle?s.nameMs:s.artistMs,font::metadata,scroll::ArtistMsPerPixel);
+  if(idle){c.text("CONNECTED",33,43);return;}
+  if(!s.playing || s.paused)c.text("PAUSED",33,43);
+  if(s.estimated)c.right("EST",43);
   char elapsed[12],total[12];
   unsigned sec=s.duration && s.seconds>s.duration?s.duration:s.seconds;
   trackTime(elapsed,sec);
   if(!s.duration){
-    c.text(elapsed,0,45);
+    c.text(elapsed,0,52,font::timer);
     c.spectrum(s,11);
     return;
   }
   trackTime(total,s.duration);
-  c.text(elapsed,0,45);c.right(total,45);
-  int left=length(elapsed)*6+2,right=125-length(total)*6;
+  c.text(elapsed,0,52,font::timer);c.right(total,52,font::timer);
+  int left=font::width(font::timer,elapsed)+2,right=125-font::width(font::timer,total);
   int pos=left+sec*(right-left)/s.duration;
   c.box(left,48,right-left+1,2);
   c.box(pos-1,47,3,3);

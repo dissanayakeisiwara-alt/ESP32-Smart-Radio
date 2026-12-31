@@ -10,66 +10,7 @@ volatile uint32_t vizPos = 0;
 inline void vizPush(int16_t s) { vizBuf[vizPos & (FFT_N - 1)] = s; vizPos++; }
 
 
-// Three RBJ peaking biquads, separate filter history per stereo channel.
-// No allocations or new tasks. Coefficients change only on settings/rate changes.
-struct BTEQBand {
-  float b0,b1,b2,a1,a2;
-  float z1[2],z2[2];
-  bool enabled;
-};
-static BTEQBand btFilters[3];
-static uint32_t btAppliedWord = 0xffffffff, btAppliedRate = 0;
-static float btHeadroom = 1.0f;
-void btSampleRate(uint16_t rate) {
-  if (rate >= 16000) __atomic_store_n(&btEQRate, uint32_t(rate), __ATOMIC_RELEASE);
-}
-void configureBTEQ(uint32_t word, uint32_t rate) {
-  const float centers[3] = {100.0f, 1000.0f, 8000.0f};
-  int positive = 0;
-  for (int i=0;i<3;i++) {
-    int gain = int((word >> (8*i)) & 255)-8;
-    BTEQBand &f = btFilters[i];
-    f = {};
-    f.enabled = gain != 0;
-    if (!f.enabled) continue;
-    if (gain > 0) positive += gain;
-    float A = powf(10.0f, gain/40.0f);
-    float w = 2.0f*PI*fminf(centers[i], rate*0.4f)/rate;
-    float c = cosf(w), alpha = sinf(w)/(2.0f*0.7f);
-    float a0 = 1.0f + alpha/A;
-    f.b0 = (1.0f+alpha*A)/a0;
-    f.b1 = -2.0f*c/a0;
-    f.b2 = (1.0f-alpha*A)/a0;
-    f.a1 = f.b1;
-    f.a2 = (1.0f-alpha/A)/a0;
-  }
-  btHeadroom = powf(10.0f, -positive/20.0f);
-  btAppliedWord = word; btAppliedRate = rate;
-}
-// ESP32-A2DP raw reader runs before its volume control and I2S output.
-// Uses the decoded writable PCM buffer in place (legacy A2DP implementation).
-void btEQProcess(const uint8_t* data, uint32_t len) {
-  levels::btInput.observe(reinterpret_cast<const int16_t*>(data),len/2);
-  uint32_t word = __atomic_load_n(&btEQWord, __ATOMIC_ACQUIRE);
-  uint32_t rate = __atomic_load_n(&btEQRate, __ATOMIC_ACQUIRE);
-  if (word != btAppliedWord || rate != btAppliedRate) configureBTEQ(word, rate);
-  if (word == 0x080808) return;
-  int16_t* pcm = reinterpret_cast<int16_t*>(const_cast<uint8_t*>(data));
-  for (uint32_t i=0; i+1<len/2; i+=2) {
-    for (int ch=0;ch<2;ch++) {
-      float x = pcm[i+ch]*btHeadroom;
-      for (int k=0;k<3;k++) {
-        BTEQBand &f = btFilters[k];
-        if (!f.enabled) continue;
-        float y = f.b0*x+f.z1[ch];
-        f.z1[ch] = f.b1*x-f.a1*y+f.z2[ch];
-        f.z2[ch] = f.b2*x-f.a2*y;
-        x=y;
-      }
-      pcm[i+ch] = (int16_t)fmaxf(-32768.0f,fminf(32767.0f,x));
-    }
-  }
-}
+#include "BluetoothEQ.h"
 
 void a2dpStream(const uint8_t* data, uint32_t len) {
   const int16_t* s = (const int16_t*)data;

@@ -1,8 +1,8 @@
 #pragma once
 namespace settings {
-enum Item { Bright, Dim, Timeout, Format, Date, Sounds, Preset };
+enum Item { Bright, Dim, Timeout, Format, Date, Sounds };
 int item,value,initial,light;
-const char* const labels[]={"Backlight","Dim level","Standby","Clock","Set date / time","Bluetooth sounds","Sound Presets"};
+const char* const labels[]={"Backlight","Dim level","Standby","Clock","Set date / time","Bluetooth sounds"};
 
 void preview(int delta){
   auto& d=dialogs::state;
@@ -21,11 +21,6 @@ void preview(int delta){
     setBacklight(value);
     snprintf(text,sizeof(text),"%d",value);
     d.percent=value*10;
-  }else if(item==Preset){
-    value=constrain(value+delta,0,EQ_COUNT-1);
-    audibleEQ=EQ_VALUES[value];
-    publishEQ();
-    d.copy(d.message,EQ_PRESETS[value]);
   }else{
     value=constrain(value+delta,0,item==Timeout?4:1);
     d.copy(d.message,item==Sounds?(value?"On":"Off"):item==Timeout?STANDBY_NAMES[value]:value?"24 h":"12 h");
@@ -36,26 +31,11 @@ void preview(int delta){
 
 void rollback(bool){
   if(item<=Dim)setBacklight(light);
-  if(item==Preset){audibleEQ=eqGain;publishEQ();}
 }
 
 bool persist(){
   if(item==Date)return saveTimeEdit();
   if(initial==value)return true;
-  if(item==Preset){
-    const char* keys[]={"eq0","eq1","eq2"};
-    for(int i=0;i<3;i++){
-      if(eqGain[i]==audibleEQ[i])continue;
-      if(!prefs.putChar(keys[i],audibleEQ[i])){
-        for(int j=0;j<i;j++)if(eqGain[j]!=audibleEQ[j] && !prefs.putChar(keys[j],eqGain[j]))
-          eqGain[j]=prefs.getChar(keys[j],0);
-        return false;
-      }
-    }
-    memcpy(eqGain,audibleEQ,sizeof(eqGain));
-    eqSel=value;
-    return true;
-  }
   if(item==Sounds){
     if(!prefs.putBool("btSounds",value))return false;
     btSounds=value;
@@ -83,9 +63,8 @@ void accept(){
 void begin(int index){
   dialogs::show(index<=Dim?lcd::DialogType::Slider:lcd::DialogType::Choice,labels[index]);
   item=index;light=actualLight;
-  int values[]={setBright,setDim,setStandbyIdx,set24h,0,btSounds,activeEQ()};
+  int values[]={setBright,setDim,setStandbyIdx,set24h,0,btSounds};
   initial=value=values[item];
-  if(item==Preset)value=eqSel;
   if(item==Date)beginTimeEdit();
   dialogs::turn=preview;dialogs::accept=accept;dialogs::cancel=rollback;
   preview(0);

@@ -2,7 +2,8 @@
 #include "BtOutput.h"
 
 namespace radioBT {
-Session live,view;
+Session live;
+Snapshot view;
 portMUX_TYPE guard=portMUX_INITIALIZER_UNLOCKED;
 struct Locked {
   Locked(){portENTER_CRITICAL(&guard);}
@@ -22,11 +23,17 @@ public:
 protected:
   void handle_connection_state(uint16_t event,void* data)override{
     auto& c=static_cast<esp_a2d_cb_param_t*>(data)->conn_stat;
-    if(c.state==ESP_A2D_CONNECTION_STATE_CONNECTED ||
-       c.state==ESP_A2D_CONNECTION_STATE_DISCONNECTED){
+    {
       Locked lock;
-      if(live.link(c.state==ESP_A2D_CONNECTION_STATE_CONNECTED,c.remote_bda,millis()))
-        output.link(live.serial,live.linked);
+      bool up=c.state==ESP_A2D_CONNECTION_STATE_CONNECTED;
+      if(up || c.state==ESP_A2D_CONNECTION_STATE_DISCONNECTED){
+        bool mismatch=!up && live.linked && memcmp(live.address,c.remote_bda,6);
+        bool changed=live.link(up,c.remote_bda,millis());
+        output.connection(live.serial,up,changed,mismatch,Session::unknown(c.remote_bda));
+        if(changed)output.link(live.serial,up);
+      }else{
+        output.intermediate(live.serial,c.state==ESP_A2D_CONNECTION_STATE_CONNECTING);
+      }
     }
     BluetoothA2DPSink::handle_connection_state(event,data);
   }
@@ -42,22 +49,19 @@ protected:
 Sink a2dp_sink;
 void stream(esp_a2d_audio_state_t state,void*){
   Locked lock;
-  live.tick(millis());
-  live.streaming=live.linked && state==ESP_A2D_AUDIO_STATE_STARTED;
+  live.streamState(state==ESP_A2D_AUDIO_STATE_STARTED,millis());
 }
 void status(esp_avrc_playback_stat_t state){
   Locked lock;
-  live.tick(millis());
-  live.playback=state==ESP_AVRC_PLAYBACK_ERROR?-1:int(state);
+  live.playbackState(state==ESP_AVRC_PLAYBACK_ERROR?-1:int(state),millis());
 }
 void position(uint32_t ms){
   Locked lock;
-  if(!live.linked)return;
-  live.tick(millis());live.track.position(ms);
+  live.position(ms,millis());
 }
 void newTrack(uint8_t*){
   Locked lock;
-  live.track.reset(millis());
+  live.trackEvent(millis());
 }
 void metadata(uint8_t id,const uint8_t* text){
   char clean[64];
@@ -65,19 +69,33 @@ void metadata(uint8_t id,const uint8_t* text){
   if(!clean[0])return;
   Locked lock;
   if(!live.linked)return;
-  auto& t=live.track;
+  uint32_t now=millis();
   if(id==ESP_AVRC_MD_ATTR_TITLE){
-    t.setTitle(clean,millis());
-  }else if(id==ESP_AVRC_MD_ATTR_ARTIST)strcpy(t.artist,clean);
+    live.title(clean,now);
+  }else if(id==ESP_AVRC_MD_ATTR_ARTIST)live.artist(clean,now);
   else if(id==ESP_AVRC_MD_ATTR_PLAYING_TIME){
     uint64_t ms=0;
     for(char* p=clean;*p;p++){
       if(*p<'0'||*p>'9')return;
       ms=ms*10+(*p-'0');
-      if(ms>=UINT32_MAX){t.length(0);return;}
+      if(ms>=UINT32_MAX){live.duration(0,now);return;}
     }
-    t.length(ms);
+    live.duration(ms,now);
   }
+}
+void skip(bool next){
+  {
+    Locked lock;
+    live.skip(millis());
+  }
+  if(next)a2dp_sink.next();else a2dp_sink.previous();
+}
+void pause(){
+  {
+    Locked lock;
+    live.localPause(millis());
+  }
+  a2dp_sink.pause();
 }
 void poll(){
   int v=remoteVolume.exchange(-1);

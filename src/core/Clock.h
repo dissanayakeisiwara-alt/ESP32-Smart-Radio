@@ -70,16 +70,3 @@ bool getNow(struct tm &t) {
   localtime_r(&n, &t);
   return true;
 }
-
-void fmtClock(char* buf, size_t n, const struct tm &t) {
-  if (set24h) {
-    if (showSeconds) snprintf(buf, n, "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
-    else             snprintf(buf, n, "%02d:%02d", t.tm_hour, t.tm_min);
-  } else {
-    int h = t.tm_hour % 12; if (h == 0) h = 12;
-    if (showSeconds) snprintf(buf, n, "%d:%02d:%02d%s", h, t.tm_min, t.tm_sec, t.tm_hour < 12 ? " AM" : " PM");
-    else             snprintf(buf, n, "%d:%02d%s", h, t.tm_min, t.tm_hour < 12 ? " AM" : " PM");
-  }
-}
-
-// ===================== DRAWING HELPERS =====================

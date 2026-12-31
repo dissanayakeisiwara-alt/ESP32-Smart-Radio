@@ -1,0 +1,197 @@
+diff --git a/src/PlayerUI.h b/src/PlayerUI.h
+index 8a21359..782c951 100644
+--- a/src/PlayerUI.h
++++ b/src/PlayerUI.h
+@@ -58,7 +58,7 @@ void drawPlayer(){
+     for(int i=0;i<BANDS;i++)
+       s.bars[i]=constrain(int(18*vizBars[i]+0.5f),0,18);
+   }else{
+-    s.channelCount=NUM_STATIONS; s.paused=radioPaused; s.name=curStationName();
++    s.starting=wifiJoining; s.channelCount=NUM_STATIONS; s.paused=radioPaused; s.name=curStationName();
+     s.preset=customActive?0:stationIdx+1;
+     splitStreamTitle(artist,sizeof(artist),title,sizeof(title));
+     if(strcasecmp(title,s.name)!=0 && strcasecmp(title,"Unknown")!=0){s.title=title;s.artist=artist;}
+diff --git a/src/core/Menus.h b/src/core/Menus.h
+index 8b563c7..c785fc2 100644
+--- a/src/core/Menus.h
++++ b/src/core/Menus.h
+@@ -269,7 +269,15 @@ void handleRotate(int d) {
+     case SCR_PLAYER:
+       if(clockMode)break;
+       if(fmMode)fmStep(d);
+-      else if(btMode){if(d>0)nextItem();else prevItem();}
++      else if(btMode){
++        static uint32_t lastSkip=0;
++        static bool sent=false;
++        const uint32_t now=millis();
++        if(d && a2dp_sink.is_connected() && (!sent || now-lastSkip>=350)){
++          sent=true; lastSkip=now;
++          if(d>0)nextItem();else prevItem();
++        }
++      }
+       else playStation(stationIdx+d);
+       break;
+     case SCR_MENU: {
+diff --git a/src/core/Network.h b/src/core/Network.h
+index 2b660e4..48000f2 100644
+--- a/src/core/Network.h
++++ b/src/core/Network.h
+@@ -10,16 +10,13 @@ String radioSSID() {
+ String radioPassword() {
+   return WIFI_SSID[0] && !phoneSelected() ? String(WIFI_PASS) : prefs.getString("pass", "");
+ }
+-bool connectWifi(uint32_t timeoutMs) {
++void beginWifiJoin(){
++  wifiOk=false; wifiBars=0; wifiJoining=false;
++  String ssid=radioSSID(), pass=radioPassword();
++  if(!ssid.length())return;
+   WiFi.mode(WIFI_STA);
+   WiFi.setAutoReconnect(true);
+-  String ssid=radioSSID(), pass=radioPassword();
+-  if(!ssid.length()) return false;
++  wifiAttemptMs=millis(); wifiJoining=true;
+   WiFi.begin(ssid.c_str(),pass.c_str());
+   WiFi.setSleep(false);
+-  uint32_t t = millis();
+-  while (WiFi.status() != WL_CONNECTED && millis() - t < timeoutMs) delay(200);
+-  WiFi.setSleep(false);
+-  return WiFi.status() == WL_CONNECTED;
+ }
+-
+diff --git a/src/core/Playback.h b/src/core/Playback.h
+index 3358169..ccc4479 100644
+--- a/src/core/Playback.h
++++ b/src/core/Playback.h
+@@ -85,6 +85,8 @@ void stopSource(){
+   if(btMode){a2dp_sink.set_volume(0);a2dp_sink.pause();}
+   saveSettings();
+ }
++void beginWifiJoin();
++String radioSSID();
+ void drawDestination(int id);
+ void selectSource(int id){
+   if(!clockMode && id==(fmMode?2:btMode?1:0)){screen=SCR_PLAYER;return;}
+@@ -92,6 +94,17 @@ void selectSource(int id){
+   drawDestination(id);
+   stopSource();
+   prefs.putBool("clock",false);prefs.putUChar("source",id);
++  if(fmMode && !clockMode && id==0 && radioSSID().length()){
++    // A cold FM boot has no I2S owner. Returning from NET still reboots.
++    if(esp_bt_controller_mem_release(ESP_BT_MODE_BTDM)!=ESP_OK){
++      ESP.restart();return;
++    }
++    fmReady=fmMode=false; btMode=false; screen=SCR_PLAYER;
++    elapsedMs=0; audioActive=false;
++    beginWifiJoin(); lastInput=millis();
++    Serial.printf("FM -> NET join requested after %lu ms\n",(unsigned long)(lastInput-began));
++    return;
++  }
+   if(fmMode && id==1){
+     // FM only uses the analog path. No I2S driver or network stack to tear down.
+     fmReady=fmMode=false;btMode=true;wifiOk=false;
+diff --git a/src/core/State.h b/src/core/State.h
+index 94cb7be..5d197b9 100644
+--- a/src/core/State.h
++++ b/src/core/State.h
+@@ -30,6 +30,8 @@ bool btMode = false;
+ bool clockMode=false, setupMode=false;
+ uint32_t sleepStart=0, sleepDuration=0;
+ bool wifiOk = false;
++bool wifiJoining=false;
++uint32_t wifiAttemptMs=0;
+ bool streamStarted = false;
+ volatile uint32_t lastRadioPCM = 0;
+ int  stationIdx = 0;
+diff --git a/src/main.cpp b/src/main.cpp
+index b6aee74..512f0e6 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -111,9 +111,8 @@ void setup() {
+     esp_err_t released = esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);
+     Serial.printf("BT memory release: %d; heap: %u\n", (int)released, ESP.getFreeHeap());
+     screen = clockMode ? SCR_HOME : SCR_PLAYER;
+-    if(clockMode)showMsg("Connecting WiFi", radioSSID().c_str());
+-    wifiOk = connectWifi(12000);
+-    if (wifiOk) { syncTime(); wifiBars = rssiToBars(WiFi.RSSI()); if(!clockMode){render();startStream();} }
++    if(clockMode)render();
++    beginWifiJoin();
+   }
+   lastInput = millis();
+   Serial.println(F("\nReady. Type help for commands."));
+@@ -151,15 +150,30 @@ void loop() {
+ 
+   
+ 
+-  static uint32_t lastHk = 0, lastReconn = 0;
+-  if (!fmMode && !btMode && now - lastHk > 2000) {
+-    lastHk = now;
+-    bool wasOnline = wifiOk;
+-    wifiOk = (WiFi.status() == WL_CONNECTED);
+-    if (wifiOk && !wasOnline) configTzTime("IST-5:30", NTP_SERVER);
+-    wifiBars = wifiOk ? rssiToBars(WiFi.RSSI()) : 0;
+-    if (!clockMode && !radioPaused && wifiOk && !streamStarted) { startStream(); if (customActive) reqUrlFlag = true; }
+-    else if (!wifiOk && now - lastReconn > 10000) { lastReconn = now; WiFi.reconnect(); }
++  static uint32_t lastHk=0;
++  if(!fmMode && !btMode && now-lastHk >= (wifiJoining?100UL:2000UL)){
++    lastHk=now;
++    bool wasOnline=wifiOk;
++    wifiOk=WiFi.status()==WL_CONNECTED;
++    if(wifiOk){
++      wifiJoining=false;
++      wifiBars=rssiToBars(WiFi.RSSI());
++      if(!wasOnline){
++        Serial.printf("Wi-Fi connected at uptime %lu ms\n",(unsigned long)now);
++        syncTime();
++        render();
++      }
++      if(!clockMode && !radioPaused && !streamStarted){
++        startStream(); if(customActive)reqUrlFlag=true;
++      }
++    }else{
++      wifiBars=0;
++      if(wasOnline){wifiJoining=true;wifiAttemptMs=now;}
++      if(now-wifiAttemptMs>=12000UL){
++        wifiJoining=false; wifiAttemptMs=now;
++        WiFi.reconnect();
++      }
++    }
+   }
+ 
+   static uint32_t lastDraw = 0;
+@@ -169,5 +183,5 @@ void loop() {
+     render();
+   }
+   serviceAudio();
+-  if(btMode || fmMode || clockMode)delay(2);
++  if(btMode || fmMode || clockMode || !audio)delay(2);
+ }
+diff --git a/src/ui/BluetoothPlayer.h b/src/ui/BluetoothPlayer.h
+index c928208..0fedcb2 100644
+--- a/src/ui/BluetoothPlayer.h
++++ b/src/ui/BluetoothPlayer.h
+@@ -32,10 +32,10 @@ inline void bluetoothPlayer(Canvas c,const State& s){
+     }
+     playerLine(c,"BLUETOOTH",14,s.ms,true);
+     playerLine(c,*s.name?s.name:"Audio Receiver",28,s.ms);
+-    playerLine(c,s.starting?"STARTING":"NOT CONNECTED",37,s.ms);
++    playerLine(c,"NOT CONNECTED",37,s.ms);
+     c.box(0,47,128,1);
+-    c.text(s.starting?"PLEASE WAIT":"CONNECT FROM PHONE",1,53);
+-    if(!s.starting)c.box(114+phase*4,55,2,2);
++    c.text("CONNECT FROM PHONE",1,53);
++    c.box(114+phase*4,55,2,2);
+     return;
+   }
+   char timer[]="00:00";
+diff --git a/src/ui/WiFiPlayer.h b/src/ui/WiFiPlayer.h
+index dd0ae7d..969208e 100644
+--- a/src/ui/WiFiPlayer.h
++++ b/src/ui/WiFiPlayer.h
+@@ -38,6 +38,6 @@ inline void wifiPlayer(Canvas c,const State& s){
+     c.text(label,1,53);
+   }else c.text("CUSTOM STREAM",1,53);
+   if(live && tick%1000<500){c.box(95,54,3,5);c.box(94,55,5,3);}
+-  c.right(s.starting?"WAIT":!s.online?"OFF":s.paused?"PAUSE":live?"LIVE":"WAIT",53);
++  c.right(s.starting?"WI-FI":!s.online?"OFF":s.paused?"PAUSE":live?"LIVE":"WAIT",53);
+ }
+ }

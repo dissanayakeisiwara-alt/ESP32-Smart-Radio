@@ -66,8 +66,7 @@ void setup() {
   Serial.println("Radio v" RADIO_VERSION);
 
   prefs.begin("player", false);
-  for(int i=0;i<3;i++) eqGain[i]=constrain((int)prefs.getChar(i==0?"eq0":i==1?"eq1":"eq2",0),-6,6);
-  publishEQ();
+  restoreEQ();
   clockMode=prefs.getBool("clock",false);
   setupMode=prefs.getBool("portal",false);
   if(setupMode) prefs.putBool("portal",false);
@@ -126,6 +125,7 @@ void setup() {
 }
 
 void loop() {
+  pollEQ();
   netRadio::poll();
   uint32_t now = millis();
 

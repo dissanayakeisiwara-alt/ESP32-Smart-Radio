@@ -40,15 +40,17 @@ struct Cue {
 struct Mixer {
   unsigned seen=0,rendered=0;
   Cue cue;
+  // Keep the consumed token so an idle iteration cannot replay the cue.
+  void finish(){cue=Cue{};rendered=0;}
   bool pending(unsigned token)const{return seen!=token || cue.index<cue.count;}
   bool fill(unsigned token,int level,unsigned rate,int16_t* pcm,int frames,bool music,int percent=100){
     if(seen!=token){
       seen=token;
-      cue=Cue{};
+      finish();
       if(token&2)cue.start(token&1);
     }
     cue.percent=percent;
-    if(!level || !percent)cue=Cue{};
+    if(!level || !percent)finish();
     if(cue.index>=cue.count)return music; // Cue direction is independent of the real link.
     // Count only real cue frames in an idle tail, even across a rate change.
     unsigned remaining=(cue.count-cue.index)*rate-cue.phase;

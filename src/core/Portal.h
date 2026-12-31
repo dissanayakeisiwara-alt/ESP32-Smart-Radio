@@ -2,7 +2,7 @@
 #include "../ui/SetupScreen.h"
 void showMsg(const char* a, const char* b) {
   u8g2.clearBuffer();
-  u8g2.setFont(u8g2_font_profont10_mf);
+  u8g2.setFont(lcd::font::menu.data);
   u8g2.drawStr((128 - u8g2.getStrWidth(a)) / 2, 30, a);
   u8g2.drawStr((128 - u8g2.getStrWidth(b)) / 2, 44, b);
   u8g2.sendBuffer();

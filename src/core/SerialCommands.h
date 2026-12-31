@@ -45,7 +45,8 @@ void handleCommand(String line) {
   }
   else if (cl == "eq") {
     int b,m,t; if(sscanf(arg.c_str(),"%d %d %d",&b,&m,&t)==3) {
-      eqGain[0]=constrain(b,-6,6); eqGain[1]=constrain(m,-6,6); eqGain[2]=constrain(t,-6,6); publishEQ(); saveEQ();
+      int8_t bands[]={int8_t(constrain(b,-6,6)),int8_t(constrain(m,-6,6)),int8_t(constrain(t,-6,6))};
+      commitEQ(bands);
     }
     eqSel=constrain(eqSel,0,eqRows()-1);
     Serial.printf("Global EQ: %s (%d %d %d dB)\n",activeEQName(),eqGain[0],eqGain[1],eqGain[2]);
@@ -57,7 +58,7 @@ void handleCommand(String line) {
     } else {
       int found=-1;
       for(int p=0;p<EQ_COUNT;p++) { String name=EQ_PRESETS[p]; name.toLowerCase(); if(name==arg) { found=p; break; } }
-      if(found>=0) { presetEQ(found); eqSel=found; Serial.println(activeEQName()); }
+      if(found>=0)presetEQ(found);
       else Serial.println("Unknown preset; type preset to list names");
     }
   }

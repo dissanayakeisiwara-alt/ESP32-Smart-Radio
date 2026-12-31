@@ -39,11 +39,11 @@ inline void drawDialog(Canvas c,const Dialog& d,DialogText text){
   c.box(8,y,112,h);
   c.box(9,y+1,110,h-2,false);
   auto center=[&](const char* s,int baseline){
-    text(c,s,(128-5*length(s))/2,y+baseline,true);
+    text(c,s,(128-font::width(font::dialog,s))/2,y+baseline,true);
   };
   if(edit){
     center(d.title,10);
-    int w=5*length(d.message);
+    int w=font::width(font::dialog,d.message);
     c.box(62-w/2,y+13,w+4,12);
     text(c,d.message,64-w/2,y+22,false);
     if(slider){

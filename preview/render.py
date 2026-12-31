@@ -11,46 +11,49 @@ STATIONS = ROOT / 'src/apps/Stations.h'
 CONFIG = ROOT / 'src/Config.h'
 STATUS = dict(version=0, error='')
 
-def station_font():
-    """Decode the installed U8g2 ProFont 10 fixed cells for the WASM list."""
+def profonts():
+    """Export the native U8g2 ASCII rows and verify every cell's bearings."""
     path = ROOT / '.pio/libdeps/radio/U8g2/src/clib/u8g2_fonts.c'
-    header = OUT / 'station_font.h'
     if not path.exists():
-        print('Build firmware first for exact ProFont station previews.')
-        header.write_text('#define HAS_PROFONT 0\n')
-        return
-    source = path.read_text(encoding='latin1').split('const uint8_t u8g2_font_profont10_mf[', 1)[1]
-    literals = re.findall(r'^\s*(".*")', source.split('";', 1)[0]+'"', re.M)
-    data = b''.join(ast.literal_eval('b'+s) for s in literals)
-    pos, rows = 23, []
-    for ch in range(32, 127):
-        if data[pos] != ch:
-            raise ValueError('Unexpected ProFont glyph table')
-        bits = int.from_bytes(data[pos+2:pos+data[pos+1]], 'little')
-        pos += data[pos+1]
-        def take(n):
-            nonlocal bits
-            value = bits & ((1 << n)-1)
-            bits >>= n
-            return value
-        w, h, _, _, _ = [take(n) for n in data[4:9]]
-        if (w,h) != (5,10):
-            raise ValueError('Unexpected ProFont cell size')
-        pixels = []
-        while len(pixels)<50:
-            run = [0]*take(data[2]) + [1]*take(data[3])
-            if not run:
-                raise ValueError('Empty ProFont run')
-            pixels.extend(run)
-            while take(1):
+        raise RuntimeError('Build firmware first to install U8g2.')
+    source = path.read_text(encoding='latin1')
+    tables = []
+    for size, variant in [(10,'mf'), (12,'mr'), (15,'mr'), (22,'mn'), (29,'mn')]:
+        name = f'u8g2_font_profont{size}_{variant}'
+        block = source.split('const uint8_t '+name+'[', 1)[1].split('";', 1)[0]+'"'
+        data = b''.join(ast.literal_eval('b'+s) for s in re.findall(r'^\s*(".*")',block,re.M))
+        pos, rows = 23, []
+        for ch in ([32]+list(range(42,59)) if variant=='mn' else range(32,127)):
+            if data[pos]!=ch:
+                raise ValueError(name+' unexpected character order')
+            bits = int.from_bytes(data[pos+2:pos+data[pos+1]],'little')
+            pos += data[pos+1]
+            def take(n):
+                nonlocal bits
+                value = bits & ((1<<n)-1)
+                bits >>= n
+                return value
+            w,h,x,y,advance = [take(n)-(1<<(n-1) if i>=2 else 0)
+                               for i,n in enumerate(data[4:9])]
+            if (w,h,x,y,advance)!=(data[9],data[10],0,data[12]-256,data[9]):
+                raise ValueError(name+' unexpected glyph metrics')
+            pixels = []
+            while len(pixels)<w*h:
+                run = [0]*take(data[2])+[1]*take(data[3])
+                if not run:
+                    raise ValueError(name+' empty run')
                 pixels.extend(run)
-        rows.extend(sum(pixels[y+x]<<x for x in range(5)) for y in range(0,50,5))
-    header.write_text('#define HAS_PROFONT 1\nstatic const unsigned char fontRows[]={' +
-                      ','.join(map(str,rows)) + '};\n')
+                while take(1):
+                    pixels.extend(run)
+            rows.extend(sum(pixels[i+j]<<j for j in range(w)) for i in range(0,w*h,w))
+        dtype = 'unsigned char' if w<=8 else 'unsigned short'
+        tables.append(f'static const {dtype} prof{size}[]={{'+','.join(map(str,rows))+'};')
+        tables.append(f'constexpr int advance{size}={advance}, rows{size}={h}, ascent{size}={h+y};')
+    (OUT/'profont.h').write_text('\n'.join(tables)+'\n')
 
 def build():
     OUT.mkdir(exist_ok=True)
-    station_font()
+    profonts()
     def zig(*args):
         subprocess.run([sys.executable, '-m', 'ziglang', *args], cwd=HERE, check=True)
     zig('c++', '-target', 'wasm32-freestanding', '-std=c++11', '-Oz', '-fno-exceptions',

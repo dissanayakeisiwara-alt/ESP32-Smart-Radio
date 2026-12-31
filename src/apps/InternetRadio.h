@@ -18,6 +18,7 @@ constexpr uint32_t SelectDelayMs = 140;
 struct Request {
   uint32_t generation;
   int station, volume;
+  uint32_t eqTicket;
   int8_t tone[3];
   bool paused;
   char url[512];
@@ -48,6 +49,7 @@ String networkName, networkKey; // moved to the worker on startup, cleared after
 
 // Worker-only state, including callbacks invoked synchronously by Audio.
 Report current={};
+uint32_t toneTicket=0;
 uint32_t attemptStart=0;
 
 bool superseded(){
@@ -178,6 +180,7 @@ void audio_process_i2s(int16_t* pcm,uint16_t len,uint8_t bits,uint8_t channels,b
   *send=!radioCancelled();
   if(*send && len){
     netRadio::current.pcm=millis();
+    if(netRadio::toneTicket)acknowledgeEQ(netRadio::toneTicket);
     // The pinned decoder doubles len when expanding mono to stereo.
     if(bits==16)levels::radioMusic.observe(pcm,channels==2?2u*len:len);
   }
@@ -211,7 +214,7 @@ void run(void*){
   uint32_t lastJoin=millis(), lastPoll=lastJoin-250, lastReport=0;
   uint32_t retryAt=0, backoff=1000, lastFailure=0;
   int volume=-1;
-  int8_t tone[3]={127,127,127}; // force initial application, including flat EQ
+  RadioTone tone;
   for(;;){
     if(xQueueReceive(requests,&cmd,running ? 0 : pdMS_TO_TICKS(40))==pdTRUE){
       if(current.generation!=cmd.generation){
@@ -284,11 +287,8 @@ void run(void*){
       player->setVolume(volume);
       current.audio.volume=player->getVolume();
     }
-    if(memcmp(tone,cmd.tone,sizeof(tone))!=0){
-      memcpy(tone,cmd.tone,sizeof(tone));
-      player->setTone(tone[0],tone[1],tone[2]);
-      memcpy(current.audio.tone,tone,sizeof(tone));
-    }
+    toneTicket=tone.update(*player,cmd.tone,running && current.pcm,now)?cmd.eqTicket:0;
+    memcpy(current.audio.tone,tone.applied,sizeof(tone.applied));
 
     if(!running){
       if(superseded())continue;
@@ -351,6 +351,7 @@ void sendRequest(bool change){
   if(customActive)strlcpy(cmd.url,reqUrl,sizeof(cmd.url));
   cmd.volume=muted?0:levels::internet(uiVol);
   memcpy(cmd.tone,audibleEQ,sizeof(cmd.tone));
+  cmd.eqTicket=eqRequest();
   cmd.paused=radioPaused;
   xQueueOverwrite(requests,&cmd);
   eqPending=false;

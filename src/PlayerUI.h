@@ -47,6 +47,13 @@ void drawPlayer(){
     for(int i=0;i<16;i++)
       s.bars[i]=(3*(historyRSSI[2*i]+historyRSSI[2*i+1])+1)/2;
   }else if(btMode){
+    static uint32_t revision=0;
+    if(revision!=radioBT::view.revision){
+      revision=radioBT::view.revision;
+      titleRow.cycleStart=artistRow.cycleStart=s.ms;
+    }
+    s.playing=radioBT::view.displayPlaying;
+    if(s.online)s.ms=radioBT::view.animationMs;
     s.name=s.online?radioBT::view.name:BT_NAME;
     const auto& track=radioBT::view.track;
     s.duration=(track.duration+999ULL)/1000;
@@ -67,8 +74,11 @@ void drawPlayer(){
   s.nameMs=rowAge(nameRow,fmMode ? (muted?"":s.radioText) : s.name,now);
   s.titleMs=rowAge(titleRow,s.title,now);
   s.artistMs=rowAge(artistRow,s.artist,now);
-  playerScrolling=fmMode ? (!muted && lcd::length(s.radioText)>21)
-    : (lcd::length(s.name)>13 || (s.playing && (lcd::length(s.title)>16 || lcd::length(s.artist)>16)));
+  using namespace lcd;
+  playerScrolling=fmMode ? (!muted && font::width(font::radioText,s.radioText)>127)
+    : font::width(btMode?font::metadata:font::station,s.name)>PlayerWidth ||
+      font::width(btMode?font::title:font::metadata,s.title)>PlayerWidth ||
+      font::width(font::metadata,s.artist)>PlayerWidth;
   lcd::player({u8g2.getBufferPtr()},s);
 }
 void menuLabel(int,char*,size_t);

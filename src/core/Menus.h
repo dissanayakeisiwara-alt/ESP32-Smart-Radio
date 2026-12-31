@@ -18,19 +18,14 @@ const char* nowPlayingText() {
 
 void drawHome() {
   if(clockMode || dimmed){
-    struct tm now;char b[20]="--:--";
-    if(getNow(now))fmtClock(b,sizeof(b),now);
-    u8g2.setFont(u8g2_font_profont17_mf);drawCentered(38,b);return;
+    lcd::standbyClock({u8g2.getBufferPtr()},readStatus(),timeValid());
+    return;
   }
   if(fmMode){drawPlayer();return;}
   static MarqueeSlot homeSlot = {"", 0};
   struct tm t; bool ok = getNow(t);
-  u8g2.setFont(u8g2_font_profont10_mf);
-  if(!clockMode) drawSourceIcon();
-
-  char vb[12];
-  if (muted) strlcpy(vb, "MUTE", sizeof(vb)); else snprintf(vb, sizeof(vb), "VOL: %d", uiVol);
-  if(!clockMode) u8g2.drawStr(128 - u8g2.getStrWidth(vb), 8, vb);
+  u8g2.setFont(lcd::font::menu.data);
+  lcd::header({u8g2.getBufferPtr()},readStatus());
 
   char hh[4], mm[4], ss[4];
   if (ok) {
@@ -46,17 +41,17 @@ void drawHome() {
   }
 
   // Single boxy numeric font family (ProFont) for Home & standby clock
-  u8g2.setFont(showSeconds ? u8g2_font_profont17_mn : u8g2_font_profont22_mn);
+  u8g2.setFont(lcd::font::home.data);
   int wH = u8g2.getStrWidth(hh);
   int wC = u8g2.getStrWidth(":");
   int wM = u8g2.getStrWidth(mm);
 
-  u8g2.setFont(u8g2_font_profont10_mf);
+  u8g2.setFont(lcd::font::menu.data);
   int wS = (ok && showSeconds) ? u8g2.getStrWidth(ss) : 0;
   const char* ap = (!set24h && ok) ? (t.tm_hour < 12 ? "AM" : "PM") : "";
   int wAp = ap[0] ? (u8g2.getStrWidth(ap) + 3) : 0;
 
-  u8g2.setFont(showSeconds ? u8g2_font_profont17_mn : u8g2_font_profont22_mn);
+  u8g2.setFont(lcd::font::home.data);
   int total = wH + wC + wM + wS + wAp;
   int x0 = max(0, (128 - total) / 2);
   int yClock = 29;
@@ -65,7 +60,7 @@ void drawHome() {
   u8g2.drawStr(x0 + wH, yClock, ":");
   u8g2.drawStr(x0 + wH + wC, yClock, mm);
 
-  u8g2.setFont(u8g2_font_profont10_mf);
+  u8g2.setFont(lcd::font::menu.data);
   int curX = x0 + wH + wC + wM;
   if (ok && showSeconds) { u8g2.drawStr(curX + 1, yClock - 3, ss); curX += wS + 1; }
   if (ap[0]) u8g2.drawStr(curX + 2, yClock - 3, ap);
@@ -78,19 +73,12 @@ void drawHome() {
   if (btMode && audioActive) drawMiniViz(0, 44, 128, 9);
 
   if (btMode) drawMarqueeSlot(homeSlot, 0, 62, 128, nowPlayingText());
-  else { char name[32]; sanitizeAscii(name, sizeof(name), curStationName());
-    while (u8g2.getStrWidth(name) > 126) name[strlen(name)-1] = 0;
-    drawCentered(62, name); }
+  else drawMarqueeSlot(homeSlot,0,62,128,curStationName());
 }
 
 // ===================== LISTS & INFO =====================
-void drawHeader(const char* title,const char* hint=nullptr) {
-  u8g2.setFont(u8g2_font_profont10_mf);
-  u8g2.drawStr(2, 9, title);
-  struct tm t; char cb[16];
-  if(hint)u8g2.drawStr(126-u8g2.getStrWidth(hint),9,hint);
-  else if (getNow(t)) { fmtClock(cb, sizeof(cb), t); u8g2.drawStr(126 - u8g2.getStrWidth(cb), 9, cb); }
-  u8g2.drawHLine(0, 11, 128);
+void drawHeader(const char* title) {
+  lcd::header({u8g2.getBufferPtr()},readStatus(),title);
 }
 
 bool stationsFromMenu=false;
@@ -187,8 +175,10 @@ void drawList(const char* title, int count, int sel, void (*label)(int, char*, s
     if(sel>=sectionAt)++sel;
     ++count;
   }else sectionAt=-1;
-  drawHeader(title,screen==SCR_STATIONS && fmMode && fmPage==FM_DELETE?"MENU Back":nullptr);
-  const int rows = 4;
+  drawHeader(title);
+  bool deleting=screen==SCR_STATIONS && fmMode && fmPage==FM_DELETE;
+  if(deleting && count)drawCentered(60,"MENU Back");
+  const int rows = deleting?3:4;
   int top = constrain(sel - 1, 0, max(0, count - rows));
   char buf[40];
   for (int r = 0; r < rows; r++) {
@@ -208,9 +198,10 @@ void drawList(const char* title, int count, int sel, void (*label)(int, char*, s
     u8g2.setDrawColor(1);
   }
   if (count > rows) {
-    u8g2.drawVLine(126, 14, 48);
-    int h = max(4, 48 * rows / count);
-    int ty = 14 + (48 - h) * sel / (count - 1);
+    int height=12*rows;
+    u8g2.drawVLine(126, 14, height);
+    int h = max(4, height * rows / count);
+    int ty = 14 + (height - h) * sel / (count - 1);
     u8g2.drawBox(125, ty, 3, h);
   }
 }
@@ -269,7 +260,7 @@ void settingLabel(int idx, char* buf, size_t n) {
 }
 
 void drawInfo() {
-  drawHeader("Info");
+  drawHeader(lcd::bar::Info);
   char b[40];
   snprintf(b, sizeof(b), "Mode: %s", fmMode?"FM":clockMode?"Clock":btMode ? "Bluetooth" : "WiFi radio");
   u8g2.drawStr(2, 21, b);
@@ -293,14 +284,14 @@ void eqLabel(int idx, char* buf, size_t n) {
   snprintf(buf,n,"%c %s",idx==activeEQ()?'*':' ',EQ_PRESETS[idx]);
 }
 int eqRows() { return EQ_COUNT+1+(activeEQ()<0 ? 1 : 0); }
-void drawEQ() { drawList("Presets",eqRows(),eqSel,eqLabel); }
+void drawEQ() { drawList(lcd::bar::EQ,eqRows(),eqSel,eqLabel); }
 int wifiSel=0;
 void wifiLabel(int idx, char* buf, size_t n) {
   const char* labels[]={"Connect new WiFi", "Setup help", "Reset WiFi", "< Back"};
   strlcpy(buf,labels[idx],n);
 }
 void drawWifiHelp() {
-  drawHeader("WiFi help");
+  drawHeader(lcd::bar::Help);
   drawCentered(22,WIFI_AP_NAME);
   drawCentered(34,"Scan QR or use key");
   drawCentered(46,"192.168.4.1");
@@ -318,18 +309,18 @@ void render() {
       break;
     }
     case SCR_STATIONS:
-      if(!fmMode)drawList("Stations",NUM_STATIONS,stSel,stationLabel);
+      if(!fmMode)drawList(lcd::bar::Stations,NUM_STATIONS,stSel,stationLabel);
       else if(fmPage==FM_DELETE){
-        drawList("Delete Station",stationCount(),stSel,stationLabel);
+        drawList(lcd::bar::Delete,stationCount(),stSel,stationLabel);
         if(!fmStations::count){drawCentered(32,"No saved stations");drawCentered(47,"MENU Back");}
-      }else drawList("FM STATIONS",stationCount(),stSel,stationLabel,
+      }else drawList(lcd::bar::Stations,stationCount(),stSel,stationLabel,
                      FmActions,"Saved Stations",FmActions);
       break;
 
-    case SCR_SETTINGS: drawList("Settings", SETTINGS_ROWS, setSel, settingLabel); break;
+    case SCR_SETTINGS: drawList(lcd::bar::Settings, SETTINGS_ROWS, setSel, settingLabel); break;
     case SCR_INFO:     drawInfo(); break;
     case SCR_EQ: drawEQ(); break;
-    case SCR_WIFI_SETTINGS: drawList("WiFi settings",4,wifiSel,wifiLabel); break;
+    case SCR_WIFI_SETTINGS: drawList(lcd::bar::Wifi,4,wifiSel,wifiLabel); break;
     case SCR_WIFI_HELP: drawWifiHelp(); break;
 
   }
@@ -338,7 +329,7 @@ void render() {
   // Avoid SPI transfers when the radio screen has not changed.
   static uint8_t previous[1024];
   static bool valid = false;
-  if (btMode || !valid || memcmp(previous, u8g2.getBufferPtr(), sizeof(previous)) != 0) {
+  if (!valid || memcmp(previous, u8g2.getBufferPtr(), sizeof(previous)) != 0) {
     u8g2.sendBuffer();
     memcpy(previous, u8g2.getBufferPtr(), sizeof(previous));
     valid = true;
@@ -347,6 +338,7 @@ void render() {
 
 // ===================== UI LOGIC =====================
 void enterStandby(bool toHome) {
+  if(screen==SCR_EQ)cancelEQ();
 
   if (toHome) screen = SCR_HOME;
   dimmed = true;
@@ -387,7 +379,7 @@ void handleRotate(int d) {
       break;
     }
     case SCR_EQ:
-      eqSel=constrain(eqSel+d,0,eqRows()-1);
+      previewEQ(constrain(eqSel+d,0,eqRows()-1));
       break;
     case SCR_WIFI_SETTINGS: wifiSel=constrain(wifiSel+d,0,3); break;
     case SCR_STATIONS:
@@ -416,7 +408,7 @@ void onSelect() {
           }
           break;
         case M_BT_MODE:    setModeTarget(true); break;
-        case M_EQ: eqSel=activeEQ()<0 ? EQ_COUNT+1 : activeEQ(); screen=SCR_EQ; break;
+        case M_EQ: cancelEQ();eqSel=eqSelection(); screen=SCR_EQ; break;
         case M_SETTINGS:   setSel = 0; screen = SCR_SETTINGS; break;
         case M_STANDBY:    enterStandby(true); break;
         case M_CLOCK: if(!clockMode) rebootSpecial(true); else screen=SCR_HOME; break;
@@ -431,8 +423,8 @@ void onSelect() {
       else settings::begin(setSel);
       break;
     case SCR_EQ:
-      if(eqSel==EQ_COUNT) screen=SCR_MENU;
-      else if(eqSel<EQ_COUNT) settings::begin(settings::Preset);
+      if(eqSel==EQ_COUNT){cancelEQ();screen=SCR_MENU;}
+      else if(eqSel<EQ_COUNT && !presetEQ(eqSel))dialogs::showError("EQ save failed","Previous EQ restored");
       break;
     case SCR_WIFI_SETTINGS:
 
@@ -456,7 +448,7 @@ void onBack() {
       break;
     case SCR_SETTINGS:
       screen=SCR_MENU;break;
-    case SCR_EQ: screen=SCR_MENU; break;
+    case SCR_EQ: cancelEQ();screen=SCR_MENU; break;
     case SCR_WIFI_SETTINGS: screen=SCR_MENU; break;
     case SCR_WIFI_HELP: screen=SCR_WIFI_SETTINGS; break;
     case SCR_INFO:     screen = SCR_MENU; break;
@@ -471,6 +463,7 @@ void handleEvent(Ev e) {
     return;
   }
 
+  if(screen==SCR_EQ && (e==EV_ENC_LONG || e==EV_MENU_LONG))cancelEQ();
   if (e == EV_MENU_LONG) { wake(); toggleClock(); return; }
   if(clockMode && e==EV_ENC_LONG){screen=SCR_HOME;return;}
   if(dimmed){wake();screen=clockMode?SCR_HOME:SCR_PLAYER;return;}
