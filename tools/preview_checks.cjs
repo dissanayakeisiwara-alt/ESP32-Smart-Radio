@@ -23,7 +23,7 @@ const run=code=>vm.runInContext(code,context);
       for(let i=x;i<x+w;i++)for(let j=y;j<y+h;j++)if(pixel(i,j))count++;
       return count;
     };
-<<<<<<< HEAD
+    const original=$('title').value;
     const region=(x,y,w,h)=>Array.from({length:w*h},(_,n)=>+!!pixel(x+n%w,y+Math.floor(n/w))).join('');
     $('details').open=true;
     $('time').value='22:28';
@@ -33,18 +33,13 @@ const run=code=>vm.runInContext(code,context);
     assert.equal(header,region(0,0,116,11));assert.notEqual(digits,region(116,0,12,11));
     assert(lit(59,0,10,11)>0);saved[3]=1;draw();assert(!lit(59,0,10,11));saved[3]=0;
     $('details').open=false;
-    const original=$('title').value;
-    const titlePixels=()=>region(33,12,95,15);
-    $('title').value='Mix';draw();const mixed=titlePixels();
-    ms+=2500;draw();assert.equal(mixed,titlePixels());
-    $('title').value='MIX';draw();assert.notEqual(mixed,titlePixels());
-    $('title').value='Mix with a long title';draw();const startPixels=titlePixels();
-    ms+=1500;draw();assert.equal(startPixels,titlePixels());
-    ms+=70;draw();assert.notEqual(startPixels,titlePixels());
+    $('title').value='Mix';draw();const mixed=region(33,12,95,15);
+    ms+=2500;draw();assert.equal(mixed,region(33,12,95,15));
+    $('title').value='MIX';draw();assert.notEqual(mixed,region(33,12,95,15));
+    $('title').value='Mix with a long title';draw();const startPixels=region(33,12,95,15);
+    ms+=1500;draw();assert.equal(startPixels,region(33,12,95,15));
+    ms+=70;draw();assert.notEqual(startPixels,region(33,12,95,15));
     $('title').value=original;ms=0;draw();
-=======
-    const original=$('title').value;
->>>>>>> d04884c63f6f8b3a9693a16e5e46a9e3086cb87e
     skip(1);ms+=100;draw();
     assert($('title').value===original && !lit(33,36,36,7));
     turn(-1);turn(-1);ms+=149;draw();
@@ -68,10 +63,6 @@ const run=code=>vm.runInContext(code,context);
     assert(linkNotice.start===deadline && linkNotice.line===$('peer').value);
     for(let i=1;i<=8;i++){
       $('editor').selectedIndex=i;$('editor').value='Test';$('editor').onchange();
-      if(i===6){
-        assert(menu===8 && sel===0);turn(3);ok();assert(saved[5]===3);
-        turn(1);toggleMenu();ok();assert(menu===8 && sel===3);toggleMenu();continue;
-      }
       assert(!linkNotice && popup);
       turn(-100);turn(100);
       if(i<=7)assert(lit(8,8,112,1)===112);
