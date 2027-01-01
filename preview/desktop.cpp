@@ -47,11 +47,19 @@ extern "C" {
 unsigned char* dataPtr(){return levels;}
 char* fieldPtr(int n){return fields[n];}
 unsigned char* paint(int mode,unsigned ms,int volume,int signal,int freq,int preset,
+<<<<<<< HEAD
                      int flags,unsigned seconds,int menu,int selection,int hour,int minute,int total,int kind,int yes,int progress,unsigned duration,unsigned nameAge,unsigned titleAge,unsigned artistAge){
   for(int i=0;i<1024;i++)frame[i]=0;
   lcd::State s;
   s.channelCount=total;
   s.mode=(lcd::Mode)mode; s.nameMs=nameAge;s.ms=ms;s.titleMs=titleAge;s.artistMs=artistAge; s.volume=volume;s.signal=signal;
+=======
+                     int flags,unsigned seconds,int menu,int selection,int hour,int minute,int total,int kind,int yes,int progress,unsigned duration,unsigned rowAge){
+  for(int i=0;i<1024;i++)frame[i]=0;
+  lcd::State s;
+  s.channelCount=total;
+  s.mode=(lcd::Mode)mode; s.nameMs=s.ms=ms;s.titleMs=s.artistMs=rowAge; s.volume=volume;s.signal=signal;
+>>>>>>> d04884c63f6f8b3a9693a16e5e46a9e3086cb87e
   s.frequency=freq;s.preset=preset;s.seconds=seconds;s.duration=duration;s.estimated=flags&64;s.hour=hour;s.minute=minute;
   s.stereo=flags&1;s.online=flags&2;s.playing=flags&4;s.paused=flags&8;
   s.muted=flags&16;s.use24=flags&32;

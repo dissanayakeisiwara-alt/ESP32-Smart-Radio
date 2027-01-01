@@ -23,6 +23,7 @@ const run=code=>vm.runInContext(code,context);
       for(let i=x;i<x+w;i++)for(let j=y;j<y+h;j++)if(pixel(i,j))count++;
       return count;
     };
+<<<<<<< HEAD
     const region=(x,y,w,h)=>Array.from({length:w*h},(_,n)=>+!!pixel(x+n%w,y+Math.floor(n/w))).join('');
     $('details').open=true;
     $('time').value='22:28';
@@ -41,6 +42,9 @@ const run=code=>vm.runInContext(code,context);
     ms+=1500;draw();assert.equal(startPixels,titlePixels());
     ms+=70;draw();assert.notEqual(startPixels,titlePixels());
     $('title').value=original;ms=0;draw();
+=======
+    const original=$('title').value;
+>>>>>>> d04884c63f6f8b3a9693a16e5e46a9e3086cb87e
     skip(1);ms+=100;draw();
     assert($('title').value===original && !lit(33,36,36,7));
     turn(-1);turn(-1);ms+=149;draw();

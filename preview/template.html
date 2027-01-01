@@ -420,7 +420,11 @@ function render(id,m,opt={}){
  }
  let flags=32*saved[3]+64*Number($('estimate').checked)+Number(stereo)+2*Number(online)+4*Number(playing)+8*Number(isPaused)+16*Number(m===0&&mute&&!opt.demo);
  const [hour,minute]=($('time').value||'22:28').split(':').map(Number);
+<<<<<<< HEAD
  let p=api.paint(m,ms,+$('vol').value,signal,frequency,preset,flags,idle?0:Math.floor(elapsed/1000),screen,selected,hour,minute,total,modal?.kind||0,modal?.yes?1:0,modal?.percent||0,duration,age(0,m?texts[0]:texts[3]),age(1,texts[1]),age(2,texts[2]));
+=======
+ let p=api.paint(m,ms,+$('vol').value,signal,frequency,preset,flags,idle?0:Math.floor(elapsed/1000),screen,selected,hour,minute,total,modal?.kind||0,modal?.yes?1:0,modal?.percent||0,duration,m===2&&!opt.demo?Math.max(0,ms-btRowStart):ms);
+>>>>>>> d04884c63f6f8b3a9693a16e5e46a9e3086cb87e
  let pixels=new Uint8Array(api.memory.buffer,p,1024);
  paintPixels(id,pixels)
 }
@@ -482,7 +486,11 @@ $('minus').onclick=()=>turn(-1);$('plus').onclick=()=>turn(1);
 $('freeze').onclick=()=>{freeze=!freeze;draw()};$('reset').onclick=reset;
 $('station').onchange=()=>{let row=fm[+$('station').value];tune(row?row[0]:900)};
 $('freq').oninput=()=>tune(+$('freq').value);$('details').ontoggle=draw;
+<<<<<<< HEAD
 document.addEventListener('input',e=>{if(!popup && mode!==2 && !['title','artist','rt'].includes(e.target.id) && e.target.type!=='range' && !['peer','position','estimate','duration'].includes(e.target.id))ms=0;if(e.target.id==='stream')$('wait').checked=false;draw()});
+=======
+document.addEventListener('input',e=>{if(!popup && mode!==2 && e.target.type!=='range' && !['peer','position','estimate','duration'].includes(e.target.id))ms=0;if(e.target.id==='stream')$('wait').checked=false;draw()});
+>>>>>>> d04884c63f6f8b3a9693a16e5e46a9e3086cb87e
 const knob=$('dial');let drag=null,moved=false;
 knob.onwheel=e=>{e.preventDefault();turn(e.deltaY<0?1:-1)};
 let holdTimer;
